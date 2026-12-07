@@ -36,7 +36,7 @@
     $("#updateStatus").textContent = t(`update.${phase}`, { version: status.latest_version });
     $("#updateError").textContent = status.error || "";
     $("#updateError").classList.toggle("hidden", !status.error);
-    if (/^https:\/\/github\.com\/zJay26\/codex-usage\/releases(?:\/tag\/v\d+\.\d+\.\d+)?$/.test(status.release_url)) $("#updateReleaseLink").href = status.release_url;
+    if (/^https:\/\/github\.com\/508liang\/codex-usage-portable\/releases(?:\/tag\/v\d+\.\d+\.\d+)?$/.test(status.release_url)) $("#updateReleaseLink").href = status.release_url;
     const dismissed = readStorage("codex-usage-update-dismissed") === status.latest_version;
     $("#updateBanner").classList.toggle("hidden", !status.available || dismissed || busy());
     $("#updateBannerText").textContent = t("update.available", { version: status.latest_version });

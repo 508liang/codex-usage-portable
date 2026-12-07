@@ -49,6 +49,7 @@ type Manager struct {
 	openDirectory            func(string) error
 }
 type saved struct {
+	Repository   string    `json:"repository,omitempty"`
 	DownloadDir  string    `json:"download_dir,omitempty"`
 	LastDownload string    `json:"last_download,omitempty"`
 	AutoCheck    bool      `json:"auto_check"`
@@ -61,6 +62,11 @@ func New(stateDir, version, goos, arch string, apply func(string, string, string
 	s := saved{AutoCheck: true}
 	if data, err := os.ReadFile(m.file()); err == nil {
 		_ = json.Unmarshal(data, &s)
+	}
+	if s.Repository != RepositoryURL {
+		s.Release = Release{}
+		s.CheckedAt = time.Time{}
+		s.LastDownload = ""
 	}
 	m.release = s.Release
 	m.status = Status{Current: version, AutoCheck: s.AutoCheck, CheckedAt: s.CheckedAt, Phase: "idle", CanInstall: apply != nil && m.asset != ""}
@@ -115,7 +121,7 @@ func WriteJSON(path string, value any) error {
 	}
 }
 func (m *Manager) save() error {
-	return WriteJSON(m.file(), saved{AutoCheck: m.status.AutoCheck, CheckedAt: m.status.CheckedAt, Release: m.release, DownloadDir: m.status.CustomDownloadDir, LastDownload: m.status.LastDownload})
+	return WriteJSON(m.file(), saved{Repository: RepositoryURL, AutoCheck: m.status.AutoCheck, CheckedAt: m.status.CheckedAt, Release: m.release, DownloadDir: m.status.CustomDownloadDir, LastDownload: m.status.LastDownload})
 }
 func ResultPath(dir string) string { return filepath.Join(dir, ".codex-usage-update-result.json") }
 func WriteResult(dir string, r Result) error {

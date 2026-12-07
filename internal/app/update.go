@@ -18,18 +18,21 @@ import (
 )
 
 type updateJob struct {
-	Version string `json:"version"`
-	Digest  string `json:"digest"`
-	Managed bool   `json:"managed"`
+	Version            string `json:"version"`
+	Digest             string `json:"digest"`
+	Managed            bool   `json:"managed"`
+	PortableExecutable string `json:"portable_executable,omitempty"`
 }
 
-func newUpdater(paths config.Paths) *updater.Manager {
+func newUpdater(paths config.Paths, portable bool) *updater.Manager {
 	paths = updatePaths(paths)
 	executable, _ := os.Executable()
 	current, err1 := os.Stat(executable)
 	installed, err2 := os.Stat(paths.InstalledEXE)
+	installedCopy := err1 == nil && err2 == nil && os.SameFile(current, installed)
+	portableCopy := portable && runtime.GOOS == "windows" && err1 == nil && current.Mode().IsRegular() && !installedCopy
 	var apply func(string, string, string) error
-	if err1 == nil && err2 == nil && os.SameFile(current, installed) {
+	if installedCopy || portableCopy {
 		apply = func(candidate, version, digest string) error {
 			dir := filepath.Dir(candidate)
 			helper := filepath.Join(dir, "update-helper")
@@ -40,6 +43,10 @@ func newUpdater(paths config.Paths) *updater.Manager {
 				return err
 			}
 			job := updateJob{Version: version, Digest: digest, Managed: platform.ManagedUpdateService()}
+			if portableCopy {
+				job.PortableExecutable = executable
+				job.Managed = false
+			}
 			path := filepath.Join(dir, "job.json")
 			if err := updater.WriteJSON(path, job); err != nil {
 				return err
@@ -94,6 +101,16 @@ func (c CLI) applyUpdate(args []string) error {
 	if !updater.Newer(job.Version, Version) {
 		return fmt.Errorf("update must select a newer stable version")
 	}
+	if job.PortableExecutable != "" {
+		if !c.Portable || job.Managed {
+			return fmt.Errorf("invalid portable update job")
+		}
+		target, err := portableUpdateTarget(job.PortableExecutable, helper)
+		if err != nil {
+			return err
+		}
+		paths.InstalledEXE = target
+	}
 	defer func() { _ = os.Remove(path) }() // A completed job cannot be replayed.
 	if err = updater.WriteResult(paths.StateDir, updater.Result{Phase: "installing", Target: job.Version}); err != nil {
 		return err
@@ -107,6 +124,25 @@ func (c CLI) applyUpdate(args []string) error {
 		return err
 	}
 	return runErr
+}
+
+func portableUpdateTarget(target, helper string) (string, error) {
+	if !filepath.IsAbs(target) || !strings.EqualFold(filepath.Ext(target), ".exe") {
+		return "", fmt.Errorf("invalid portable executable path")
+	}
+	target = filepath.Clean(target)
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() || strings.EqualFold(target, helper) {
+		return "", fmt.Errorf("portable executable is unavailable")
+	}
+	digest, err := updater.FileDigest(helper)
+	if err != nil {
+		return "", err
+	}
+	if err := updater.Verify(target, digest); err != nil {
+		return "", fmt.Errorf("portable executable changed before the update: %w", err)
+	}
+	return target, nil
 }
 
 // Login launchers set CODEX_USAGE_HOME even for the default installation.

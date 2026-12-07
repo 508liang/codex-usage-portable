@@ -12,13 +12,13 @@ import (
 func main() {
 	args := os.Args[1:]
 	if len(args) > 0 {
-		os.Exit((app.CLI{Stdout: os.Stdout, Stderr: os.Stderr}).Run(args))
+		os.Exit((app.CLI{Stdout: os.Stdout, Stderr: os.Stderr, Portable: true}).Run(args))
 	}
 
 	// Explorer launches the windowed executable without a console. Surface a
 	// startup error where the user can see it, then keep the normal exit code.
 	var stdout, stderr bytes.Buffer
-	code := (app.CLI{Stdout: &stdout, Stderr: &stderr}).Run(nil)
+	code := (app.CLI{Stdout: &stdout, Stderr: &stderr, Portable: true}).Run(nil)
 	if code != 0 {
 		showMessage(stderr.String(), windows.MB_ICONERROR)
 	} else if address, ok := strings.CutPrefix(stdout.String(), "Dashboard: "); ok {

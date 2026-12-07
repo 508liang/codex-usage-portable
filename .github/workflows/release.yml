@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   macos:
+    if: github.repository == 'zJay26/codex-usage'
     name: release macOS (${{ matrix.os }})
     strategy:
       fail-fast: false

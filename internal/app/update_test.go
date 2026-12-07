@@ -39,6 +39,13 @@ func TestUpdateRealServicePreservesStatistics(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds two application versions")
 	}
+	t.Run("installed", func(t *testing.T) { verifyServiceUpdate(t, false) })
+	if runtime.GOOS == "windows" {
+		t.Run("portable", func(t *testing.T) { verifyServiceUpdate(t, true) })
+	}
+}
+
+func verifyServiceUpdate(t *testing.T, portable bool) {
 	root := t.TempDir()
 	stateDir := filepath.Join(root, "state")
 	home := filepath.Join(root, "codex")
@@ -65,7 +72,10 @@ func TestUpdateRealServicePreservesStatistics(t *testing.T) {
 	if err = config.EnsureStateMarker(paths); err != nil {
 		t.Fatal(err)
 	}
-	if err = recordInstallation(paths); err != nil {
+	executable := paths.InstalledEXE
+	if portable {
+		executable = filepath.Join(root, "Copied portable program.exe")
+	} else if err = recordInstallation(paths); err != nil {
 		t.Fatal(err)
 	}
 	if err = updater.WriteJSON(filepath.Join(stateDir, ".codex-usage-updates.json"), map[string]bool{"auto_check": false}); err != nil {
@@ -93,24 +103,30 @@ func TestUpdateRealServicePreservesStatistics(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-X github.com/zJay26/codex-usage/internal/app.Version="+version, "-o", out, "../../cmd/codex-usage")
+		command := "../../cmd/codex-usage"
+		flags := "-X github.com/zJay26/codex-usage/internal/app.Version=" + version
+		if portable {
+			command = "../../cmd/codex-usage-portable"
+			flags += " -H=windowsgui"
+		}
+		cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", flags, "-o", out, command)
 		if data, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build: %v %s", err, data)
 		}
 	}
-	build(paths.InstalledEXE, "2.4.1")
+	build(executable, "2.4.1")
 	build(candidate, "2.5.0")
-	if err = copyExecutable(paths.InstalledEXE, helper); err != nil {
+	if err = copyExecutable(executable, helper); err != nil {
 		t.Fatal(err)
 	}
-	old := exec.Command(paths.InstalledEXE, "serve")
+	old := exec.Command(executable, "serve")
 	if err = old.Start(); err != nil {
 		t.Fatal(err)
 	}
 	oldDone := make(chan error, 1)
 	go func() { oldDone <- old.Wait() }()
 	t.Cleanup(func() {
-		_ = platform.StopForUpdate(paths.InstalledEXE, stateDir, false)
+		_ = platform.StopForUpdate(executable, stateDir, false)
 		select {
 		case <-oldDone:
 		case <-time.After(5 * time.Second):
@@ -122,7 +138,7 @@ func TestUpdateRealServicePreservesStatistics(t *testing.T) {
 	}
 	duplicateCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := exec.CommandContext(duplicateCtx, paths.InstalledEXE, "serve").Run(); err == nil || duplicateCtx.Err() != nil {
+	if err := exec.CommandContext(duplicateCtx, executable, "serve").Run(); err == nil || duplicateCtx.Err() != nil {
 		t.Fatalf("second server on the same port: %v (context: %v)", err, duplicateCtx.Err())
 	}
 	if pid, err := platform.ReadPID(stateDir); err != nil || pid != old.Process.Pid {
@@ -158,7 +174,11 @@ func TestUpdateRealServicePreservesStatistics(t *testing.T) {
 	}
 	hash := sha256.Sum256(data)
 	jobPath := filepath.Join(dir, "job.json")
-	if err = updater.WriteJSON(jobPath, updateJob{Version: "2.5.0", Digest: hex.EncodeToString(hash[:])}); err != nil {
+	job := updateJob{Version: "2.5.0", Digest: hex.EncodeToString(hash[:])}
+	if portable {
+		job.PortableExecutable = executable
+	}
+	if err = updater.WriteJSON(jobPath, job); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

@@ -31,7 +31,7 @@ import (
 )
 
 var (
-	Version   = "2.8.2"
+	Version   = "2.8.3"
 	Commit    = "dev"
 	BuildDate = "unknown"
 )
@@ -39,9 +39,10 @@ var (
 const activityProbeInterval = 30 * time.Second
 
 type CLI struct {
-	Stdout io.Writer
-	Stderr io.Writer
-	locale cliui.Locale
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Portable bool
+	locale   cliui.Locale
 }
 
 func (c CLI) Run(args []string) int {
@@ -261,7 +262,7 @@ func (c CLI) serve(args []string, daemon bool) error {
 		cancel()
 		workers.Wait()
 	}()
-	updates := newUpdater(state.paths)
+	updates := newUpdater(state.paths, c.Portable)
 	state.server.Updates = updates
 	workers.Go(func() { updates.Run(ctx) })
 	workers.Go(func() {

@@ -1,10 +1,24 @@
 # 可选更新实现与维护
 
+## 定制版发布
+
+更新检查请求 [定制版的最新稳定 Release](https://api.github.com/repos/508liang/codex-usage-portable/releases/latest)。维护者从模型的公开定价核对输入、缓存与输出单价，在 `internal/pricing/catalog.go` 更新价表并运行测试。对未知模型保留 token 用量，等含有该模型费率的版本发布后再估算费用。
+
+将代码推送到发布分支，再用新版本号构建和发布。下面用下一版本 `2.8.4` 举例。
+
+```powershell
+go test ./...
+.\scripts\build-portable.ps1 -Version 2.8.4
+gh release create v2.8.4 dist/Codex-Usage-Portable-x64.exe dist/SHA256SUMS --repo 508liang/codex-usage-portable --target portable --notes-file release-notes.md
+```
+
+发布前写好 `release-notes.md`。标签采用 `vMAJOR.MINOR.PATCH`，构建中的版本号须与标签相同。稳定 Release 附带便携 EXE 和 SHA256SUMS 后，用户可在面板里检查并确认更新。
+
 ## 检查与用户选择
 
 `GET /api/v1/updates` 返回当前版本、最新稳定版、自动检查设置、可安装状态和最近结果。服务启动后按持久化时间戳每 6 小时检查一次；后台检查仅请求 [GitHub latest release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。`POST /api/v1/updates/check` 手动检查，`POST /api/v1/updates/preferences` 接收 `{"auto_check":false}` 关闭自动检查。
 
-`POST /api/v1/updates/install` 必须包含 `{"version":"明确选择的版本","confirm":true}`，并且版本必须与已检查的更新一致。只接受稳定的 `vMAJOR.MINOR.PATCH`，不降级、不安装 prerelease 或 draft。所有修改操作沿用本机同源校验。仅在已安装程序中启用安装，便携版和预览服务不会替换其他安装。
+`POST /api/v1/updates/install` 必须包含 `{"version":"明确选择的版本","confirm":true}`，并且版本必须与已检查的更新一致。更新接受比当前版本新的稳定标签。所有修改操作沿用本机同源校验。Windows 便携版可原地更新，替换目标必须与当前运行的程序副本一致。
 
 不下载发布说明 HTML，不执行日志或 API 文本，不发送统计数据。下载只接受本项目对应 tag 的官方命名文件及 SHA256SUMS；限制大小、超时和 HTTPS 重定向来源；SHA256 与可选 GitHub asset digest 必须一致。关闭自动检查后仍可手动检查。
 

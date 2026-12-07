@@ -111,6 +111,26 @@ func TestChecksNeverDownloadAndConsentSelectsVersion(t *testing.T) {
 		t.Fatal(downloads.Load())
 	}
 }
+
+func TestOldChannelCacheIsDiscardedAndPreferencesAreKept(t *testing.T) {
+	stateDir := t.TempDir()
+	directory := t.TempDir()
+	cache := saved{
+		Repository:  "https://github.com/zJay26/codex-usage",
+		Release:     Release{Tag: "v99.0.0"},
+		CheckedAt:   time.Now(),
+		AutoCheck:   false,
+		DownloadDir: directory,
+	}
+	if err := WriteJSON(filepath.Join(stateDir, ".codex-usage-updates.json"), cache); err != nil {
+		t.Fatal(err)
+	}
+	status := New(stateDir, "2.8.3", "windows", "amd64", nil).Status()
+	if status.Latest != "" || status.Available || !status.CheckedAt.IsZero() ||
+		status.AutoCheck || status.CustomDownloadDir != directory || status.ReleaseURL != RepositoryURL+"/releases" {
+		t.Fatalf("unexpected migrated update status: %+v", status)
+	}
+}
 func TestBadChecksumNeverAppliesAndCanRetry(t *testing.T) {
 	var applied atomic.Bool
 	m, _ := testManager(t, true, func(string, string, string) error { applied.Store(true); return nil })

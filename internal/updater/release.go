@@ -17,8 +17,8 @@ import (
 	"time"
 )
 
-const RepositoryURL = "https://github.com/zJay26/codex-usage"
-const LatestURL = "https://api.github.com/repos/zJay26/codex-usage/releases/latest"
+const RepositoryURL = "https://github.com/508liang/codex-usage-portable"
+const LatestURL = "https://api.github.com/repos/508liang/codex-usage-portable/releases/latest"
 const maxBinarySize = 128 << 20
 
 var stableTag = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -56,6 +56,9 @@ type Release struct {
 }
 
 func AssetName(goos, arch string) string {
+	if goos == "windows" && arch == "amd64" {
+		return "Codex-Usage-Portable-x64.exe"
+	}
 	if (goos != "windows" && goos != "linux" && goos != "darwin") || (arch != "amd64" && arch != "arm64") {
 		return ""
 	}

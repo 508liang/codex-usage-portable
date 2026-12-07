@@ -33,9 +33,14 @@
 在 Windows 上使用 Go 1.26 或更新版本。PowerShell 命令如下。
 
 ```powershell
-$env:GOOS = "windows"
-$env:GOARCH = "amd64"
-$env:CGO_ENABLED = "0"
 go test ./...
-go build -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui" -o Codex-Usage-Portable-x64.exe ./cmd/codex-usage-portable
+.\scripts\build-portable.ps1 -Version 2.8.3
 ```
+
+EXE 和校验清单生成在 `dist`。
+
+## 更新和新模型
+
+面板底部的「软件更新」从 [本仓库的 Releases](https://github.com/508liang/codex-usage-portable/releases) 检查稳定版。确认更新后会下载、核验 SHA-256 并替换当前 EXE，便携版可直接更新。
+
+面板能从本机日志显示新模型的使用量。价格目录随程序发布，维护时要在 [计价目录](internal/pricing/catalog.go) 补上经核实的费率。更新步骤见[发布说明](docs/optional-updates.md#定制版发布)。
