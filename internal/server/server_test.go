@@ -47,16 +47,19 @@ func TestDashboardAPIAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanner := &usage.Scanner{Store: st}
-	savedOverrides := map[string]pricing.Override{}
+	savedPricing := pricing.Settings{Overrides: map[string]pricing.Override{}, CostMultiplier: pricing.DefaultCostMultiplier}
 	srv := &Server{
 		Store: st, Scanner: scanner,
 		Homes: func() ([]string, error) { return []string{filepath.Join(root, ".codex")}, nil },
-		LoadPricingOverrides: func() (map[string]pricing.Override, error) {
-			return savedOverrides, nil
+		LoadPricingSettings: func() (pricing.Settings, error) {
+			return savedPricing, nil
 		},
-		SavePricingOverrides: func(value map[string]pricing.Override) error {
-			savedOverrides = value
-			return nil
+		SavePricingSettings: func(value map[string]pricing.Override, multiplier *string) (pricing.Settings, error) {
+			savedPricing.Overrides = value
+			if multiplier != nil {
+				savedPricing.CostMultiplier = *multiplier
+			}
+			return savedPricing, nil
 		},
 		Address: "127.0.0.1", Port: 43189, Version: "test",
 	}
@@ -239,8 +242,8 @@ func TestDashboardAPIAndExport(t *testing.T) {
 	}
 	payload, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || savedOverrides["internal-review"].AliasOf != "gpt-5.6-luna" {
-		t.Fatalf("pricing override was not saved: status=%d body=%s saved=%#v", response.StatusCode, payload, savedOverrides)
+	if response.StatusCode != http.StatusOK || savedPricing.Overrides["internal-review"].AliasOf != "gpt-5.6-luna" {
+		t.Fatalf("pricing override was not saved: status=%d body=%s saved=%#v", response.StatusCode, payload, savedPricing.Overrides)
 	}
 
 	response, err = http.Get(httpServer.URL + "/api/v1/cost-estimate?bucket=day")
@@ -399,8 +402,8 @@ func TestPricingOverrideValidationAndBodyLimit(t *testing.T) {
 	}
 	defer st.Close()
 	srv := &Server{
-		Store:                st,
-		SavePricingOverrides: func(map[string]pricing.Override) error { return nil },
+		Store:               st,
+		SavePricingSettings: func(map[string]pricing.Override, *string) (pricing.Settings, error) { return pricing.Settings{}, nil },
 	}
 	httpServer := httptest.NewServer(srv.Handler())
 	defer httpServer.Close()
@@ -408,6 +411,9 @@ func TestPricingOverrideValidationAndBodyLimit(t *testing.T) {
 	for _, body := range []string{
 		`{"overrides":{"internal":{"input_usd_per_million":"-1","cached_input_usd_per_million":"0.1","cache_write_input_usd_per_million":"1","output_usd_per_million":"1"}}}`,
 		`{"overrides":{"x":{"alias_of":"y"}}}`,
+		`{"overrides":{},"cost_multiplier":"1.001"}`,
+		`{"overrides":{},"cost_multiplier":"-0.1"}`,
+		`{"overrides":{},"cost_multiplier":"0.1234"}`,
 		`{"wrong":{}}`,
 	} {
 		request, _ := http.NewRequest(http.MethodPut, httpServer.URL+"/api/v1/pricing/overrides", strings.NewReader(body))

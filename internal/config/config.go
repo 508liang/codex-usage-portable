@@ -32,6 +32,7 @@ type Config struct {
 	ScanIntervalSeconds int                         `json:"scan_interval_seconds"`
 	ExtraCodexHomes     []string                    `json:"extra_codex_homes,omitempty"`
 	PricingOverrides    map[string]pricing.Override `json:"pricing_overrides,omitempty"`
+	CostMultiplier      string                      `json:"cost_multiplier,omitempty"`
 }
 
 type Paths struct {
@@ -48,6 +49,7 @@ func Default() Config {
 		ListenAddress:       "127.0.0.1",
 		Port:                DefaultPort,
 		ScanIntervalSeconds: 600,
+		CostMultiplier:      pricing.DefaultCostMultiplier,
 	}
 }
 
@@ -201,6 +203,9 @@ func Load(paths Paths) (Config, error) {
 		cfg.ScanIntervalSeconds = 600
 	}
 	cfg.ExtraCodexHomes = cleanHomes(cfg.ExtraCodexHomes)
+	if err := pricing.ValidateCostMultiplier(cfg.CostMultiplier); err != nil {
+		return Config{}, err
+	}
 	// Before a model has public rates, users can save custom prices or
 	// aliases for them. Use the new catalog without rejecting their config.
 	for name := range cfg.PricingOverrides {
@@ -245,6 +250,12 @@ func Update(paths Paths, change func(*Config)) (Config, error) {
 
 func writeConfig(paths Paths, cfg *Config) error {
 	cfg.ExtraCodexHomes = cleanHomes(cfg.ExtraCodexHomes)
+	if cfg.CostMultiplier == "" {
+		cfg.CostMultiplier = pricing.DefaultCostMultiplier
+	}
+	if err := pricing.ValidateCostMultiplier(cfg.CostMultiplier); err != nil {
+		return err
+	}
 	if cfg.ScanIntervalSeconds < 600 {
 		cfg.ScanIntervalSeconds = 600
 	}

@@ -26,8 +26,8 @@ func TestSessionCacheSeesAnotherWriterAndPricingChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	overrides := map[string]pricing.Override{"custom": {AliasOf: "gpt-5.4"}}
-	s := &Server{Store: a, LoadPricingOverrides: func() (map[string]pricing.Override, error) { return overrides, nil }}
+	settings := pricing.Settings{Overrides: map[string]pricing.Override{"custom": {AliasOf: "gpt-5.4"}}, CostMultiplier: pricing.DefaultCostMultiplier}
+	s := &Server{Store: a, LoadPricingSettings: func() (pricing.Settings, error) { return settings, nil }}
 	insert := func(id, modelName string, n int64) {
 		t.Helper()
 		_, err := b.InsertEvent(ctx, model.UsageEvent{ID: id, SessionID: "mixed", Model: modelName, Timestamp: time.Now(), Usage: model.TokenUsage{Input: n, Total: n}, Provenance: model.ProvenanceSessionJSONL, Confidence: model.ConfidenceExact}, "fixture")
@@ -64,10 +64,15 @@ func TestSessionCacheSeesAnotherWriterAndPricingChanges(t *testing.T) {
 	if second.Usage.Total != 300 || second.Estimate.PricedTokens != 300 {
 		t.Fatalf("search/cache scope mismatch: %+v", second)
 	}
-	overrides["custom"] = pricing.Override{AliasOf: "gpt-5.5"}
+	settings.Overrides["custom"] = pricing.Override{AliasOf: "gpt-5.5"}
 	third := get()
 	if third.Estimate.USD == second.Estimate.USD {
 		t.Fatal("external pricing update reused old estimate")
+	}
+	settings.CostMultiplier = "0.7"
+	discounted := get()
+	if discounted.Usage != third.Usage || discounted.Estimate.USD != "0.000875000" {
+		t.Fatalf("discount did not refresh session cost while retaining token counts: %+v", discounted)
 	}
 }
 

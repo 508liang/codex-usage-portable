@@ -1,4 +1,14 @@
 import { test, expect } from "@playwright/test";
+async function openTools(page) {
+  const menu = page.locator("#toolsMenu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("summary").click();
+}
+
+async function clickTool(page, selector) {
+  await openTools(page);
+  await page.locator(selector).click();
+}
+
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -257,6 +267,14 @@ test("overview is calm, local-only, and exposes honest cost coverage", async ({ 
   await expect(trend.getByRole("tab", { name: "每日" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#trendHourlyPane")).toBeHidden();
   await expect(page.locator("#trendDailyPane")).toBeVisible();
+  await expect(page.locator("#overviewAdvanced")).not.toHaveAttribute("open", "");
+  await page.locator(`[data-pulse-date="${hourlyFixtureDay}"]`).click();
+  const cells = page.locator("#pulseModels tbody tr").first().locator("td");
+  await expect(cells.nth(0)).toHaveText("60");
+  await expect(cells.nth(1)).toHaveText("48");
+  await expect(cells.nth(2)).toHaveText("12");
+  await expect(cells.nth(3)).toHaveText("12");
+  await expect(cells.nth(4)).toHaveText("25.0%");
   await trend.getByRole("tab", { name: "每小时" }).click();
   await expect(trend.getByRole("heading", { name: "每小时Token用量" })).toBeVisible();
   await expect(trend.getByRole("tab", { name: "每小时" })).toHaveAttribute("aria-selected", "true");
@@ -279,9 +297,9 @@ test("overview is calm, local-only, and exposes honest cost coverage", async ({ 
 test("view switching exposes the target panel immediately", async ({ page }) => {
   await page.goto(dashboardURL, { waitUntil: "networkidle" });
   const elapsed = await page.evaluate(async () => {
-    const panel = document.querySelector("#view-daily");
+    const panel = document.querySelector("#view-details");
     const start = performance.now();
-    document.querySelector('[data-view="daily"]').click();
+    document.querySelector('[data-view="details"]').click();
     if (!panel.hidden) return performance.now() - start;
     await new Promise((resolve) => {
       const observer = new MutationObserver(() => {
@@ -294,7 +312,7 @@ test("view switching exposes the target panel immediately", async ({ page }) => 
     return performance.now() - start;
   });
   expect(elapsed).toBeLessThan(100);
-  await expect(page.locator("#view-daily")).toBeVisible();
+  await expect(page.locator("#view-details")).toBeVisible();
 });
 
 test("details renders breakdown before delayed sessions and dimension changes stay local", async ({ page }) => {
@@ -418,7 +436,7 @@ test("display settings improve the default scale and persist font, density, them
 
   await expect(page.locator("html")).toHaveAttribute("data-font-size", "comfortable");
   await expect(page.locator("html")).toHaveAttribute("data-density", "balanced");
-  await page.locator("#settingsButton").click();
+  await clickTool(page, "#settingsButton");
   await expect(page.getByRole("heading", { name: "显示设置" })).toBeVisible();
   await expect(page.locator('input[name="fontSize"][value="comfortable"]')).toBeChecked();
   await expect(page.locator('input[name="density"][value="balanced"]')).toBeChecked();
@@ -446,7 +464,7 @@ test("display settings improve the default scale and persist font, density, them
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("data-motion", "reduce");
 
-  await page.locator("#settingsButton").click();
+  await clickTool(page, "#settingsButton");
   await page.locator("#resetSettings").click();
   await expect(page.locator("html")).toHaveAttribute("data-font-size", "comfortable");
   await expect(page.locator("html")).toHaveAttribute("data-density", "balanced");
@@ -457,26 +475,16 @@ test("display settings improve the default scale and persist font, density, them
   }))).toEqual({ theme: null, motion: null, saved: null });
 });
 
-test("navigation, month drill-down, filter chips, pricing, and scan feedback work", async ({ page }) => {
+test("navigation, day drill-down, filter chips, pricing, and scan feedback work", async ({ page }) => {
   await page.goto(dashboardURL, { waitUntil: "networkidle" });
 
-  const dailyTab = page.locator(".primary-nav").getByRole("tab", { name: "每日" });
-  await dailyTab.focus();
-  await dailyTab.press("Enter");
-  await expect(page.getByRole("heading", { name: "每日用量" })).toBeVisible();
-  const initialMonth = await page.locator("#monthLabel").textContent();
-  await page.locator("#previousMonth").click();
-  await expect(page.locator("#monthLabel")).not.toHaveText(initialMonth);
-  await expect(page.locator("[data-calendar-date]").first()).toBeVisible();
-
-  const directDate = "2025-04-17";
-  await page.locator("#dailyDatePicker").fill(directDate);
-  await page.locator("#dailyDatePicker").dispatchEvent("change");
-  await expect(page.locator("#dailyDatePicker")).toHaveValue(directDate);
-  await expect(page.locator("#dailyDateYear")).toContainText("2025");
-  await expect(page.locator("#dailyDateLabel")).toContainText("4月17日");
-  await expect(page.locator(`[data-calendar-date="${directDate}"]`)).toHaveClass(/selected/);
-  await expect(page.locator("#selectedDateTitle")).toContainText("4月17日");
+  const day = page.locator('[data-pulse-date="' + hourlyFixtureDay + '"]');
+  await day.focus();
+  await day.press("Enter");
+  await expect(day).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#pulseModelsTitle")).toContainText("模型用量");
+  await page.locator("#returnToRange").click();
+  await expect(page.locator("#pulseModelsTitle")).toContainText("模型汇总");
 
   await page.getByRole("tab", { name: "明细" }).click();
   await expect(page.getByRole("heading", { name: "明细与归属" })).toBeVisible();
@@ -496,7 +504,7 @@ test("navigation, month drill-down, filter chips, pricing, and scan feedback wor
   await expect(page.locator(".session-row")).toHaveCount(1);
   await page.locator("#sessionSearch").fill("no-such-session");
   await expect(page.getByText("没有匹配的 Session")).toBeVisible();
-  await page.locator("#exportButton").click();
+  await clickTool(page, "#exportButton");
   for (const [selector, format] of [["#exportJson", "json"], ["#exportCsv", "csv"]]) {
     const href = new URL(await page.locator(selector).getAttribute("href"), baseURL);
     expect(href.searchParams.get("q")).toBe("no-such-session");
@@ -546,7 +554,7 @@ test("navigation, month drill-down, filter chips, pricing, and scan feedback wor
     return (await response.json()).overrides["e2e-internal-model"]?.output_usd_per_million;
   }).toBe("6.00");
 
-  await page.locator("#scanButton").click();
+  await clickTool(page, "#scanButton");
   await expect(page.getByText(/扫描完成：新增/)).toBeVisible();
 });
 
@@ -573,17 +581,18 @@ test("revisiting a range or view reuses the current data revision", async ({ pag
   await page.waitForTimeout(100);
   expect(dataRequests.filter((item) => item === allCostKey).length).toBe(firstAllCount);
 
-  await page.locator(".primary-nav").getByRole("tab", { name: "每日" }).click();
-  await expect(page.getByRole("heading", { name: "每日用量" })).toBeVisible();
-  const monthCostKey = dataRequests.find((item) => item.startsWith("/api/v1/cost-estimate?since=") && item.includes("&bucket=day"));
-  expect(monthCostKey).toBeTruthy();
-  const firstMonthCount = dataRequests.filter((item) => item === monthCostKey).length;
+  const day = page.locator('[data-pulse-date="' + hourlyFixtureDay + '"]');
+  await day.click();
+  await expect(page.locator("#pulseModels tbody tr").first()).toBeVisible();
+  const dayCostKey = dataRequests.find(item => item.includes("date=" + hourlyFixtureDay));
+  expect(dayCostKey).toBeTruthy();
+  const dayCount = dataRequests.filter(item => item === dayCostKey).length;
+  await page.locator("#returnToRange").click();
   await page.getByRole("tab", { name: "明细" }).click();
-  await expect(page.getByRole("heading", { name: "明细与归属" })).toBeVisible();
-  await page.locator(".primary-nav").getByRole("tab", { name: "每日" }).click();
-  await expect(page.getByRole("heading", { name: "每日用量" })).toBeVisible();
-  await page.waitForTimeout(100);
-  expect(dataRequests.filter((item) => item === monthCostKey).length).toBe(firstMonthCount);
+  await page.getByRole("tab", { name: "概览" }).click();
+  await day.click();
+  await expect(page.locator("#pulseModels tbody tr").first()).toBeVisible();
+  expect(dataRequests.filter(item => item === dayCostKey)).toHaveLength(dayCount);
 });
 
 test("historical rebuild requires explicit dashboard approval", async ({ page }) => {
@@ -612,14 +621,14 @@ test("historical rebuild requires explicit dashboard approval", async ({ page })
   });
   await page.goto(dashboardURL);
 
-  await page.locator("#scanButton").click();
+  await clickTool(page, "#scanButton");
   await expect(page.locator("#rebuildDialog")).toBeVisible();
   await expect(page.locator("#rebuildDetail")).toHaveText("文件从 1024 缩短到 512");
   await page.getByRole("button", { name: "保留现有统计" }).click();
   await expect(page.locator("#rebuildDialog")).toBeHidden();
   expect(requests).toEqual([{ rebuild: false }]);
 
-  await page.locator("#scanButton").click();
+  await clickTool(page, "#scanButton");
   await page.locator("#confirmRebuild").click();
   await expect(page.getByText(/扫描完成：新增/)).toBeVisible();
   expect(requests).toEqual([{ rebuild: false }, { rebuild: false }, { rebuild: true }]);
@@ -636,9 +645,10 @@ test("mobile, tablet, themes, and reduced motion avoid page overflow", async ({ 
   await expect(page.getByRole("heading", { name: "Session 明细" })).toBeVisible();
   await expect(page.locator("#sessionRows .session-row").first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await openTools(page);
   await expect(page.locator("#exportButton")).toBeVisible();
   await expect(page.locator("#settingsButton")).toBeVisible();
-  await page.locator("#settingsButton").click();
+  await clickTool(page, "#settingsButton");
   await expect(page.locator(".settings-group")).toHaveCount(5);
   expect(await page.locator("#settingsDialog .dialog-frame").evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
   await page.locator("#settingsDialog [data-close]").first().click();
@@ -647,7 +657,7 @@ test("mobile, tablet, themes, and reduced motion avoid page overflow", async ({ 
   await page.setViewportSize({ width: 1024, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
   await page.getByRole("tab", { name: "概览" }).click();
-  await page.locator("#themeButton").click();
+  await clickTool(page, "#themeButton");
   await expect(page.locator("html")).toHaveAttribute("data-theme", /light|dark/);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -702,11 +712,10 @@ test("localization catalogs, precedence, persistence, dates, numbers, and ARIA s
     await expect(page.getByText(leaked, { exact: true })).toHaveCount(0);
   }
 
-  await page.locator(".primary-nav").getByRole("tab", { name: "Daily" }).click();
-  await expect(page.locator("#monthLabel")).toContainText(/[A-Za-z]/);
-  await page.locator("#localeButton").click();
+  await page.locator(".primary-nav").getByRole("tab", { name: "Details" }).click();
+  await clickTool(page, "#localeButton");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
-  await expect(page.getByRole("heading", { name: "每日用量" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "明细与归属" })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("codex-usage-locale"))).toBe("zh-CN");
   expect(new URL(page.url()).searchParams.get("lang")).toBe("zh-CN");
 });
@@ -720,7 +729,7 @@ test("Fast tokens, mode filters, weighted costs and responsive presentation agre
   await expect(page.locator("#overviewTotal")).toHaveText("160");
   await expect(page.locator("#overviewTokenModes")).toHaveText(/100.*Fast 60/);
   await expect(page.locator("#overviewUnknown, .mode-unknown, .mode-cost-details")).toHaveCount(0);
-  await expect(page.locator("#overviewCostNote")).toContainText("2026");
+  await expect(page.locator("#overviewPricingRules")).toContainText("2026");
   const report = await (await page.request.get(`${baseURL}/api/v1/cost-estimate?cost_basis=codex_fast_weighted`)).json();
   expect(Number(report.summary.fast_mode_usd)).toBeCloseTo(.0008,9);
   expect(Number(report.summary.regular_mode_usd)).toBeCloseTo(.000455,9);
@@ -737,10 +746,10 @@ test("Fast tokens, mode filters, weighted costs and responsive presentation agre
   await expect(page.locator("#sessionRows .session-token > strong").first()).toHaveText("160");
   await expect(page.locator("#detailBreakdown .breakdown-value").first()).toHaveText(/160.*Fast 60/);
   await page.screenshot({path:testInfo.outputPath("fast-details.png"),fullPage:true});
-  await page.locator('.primary-nav [data-view="daily"]').click();
-  await expect(page.locator("#dayModes")).toContainText("60");
-  await page.screenshot({path:testInfo.outputPath("fast-calendar.png"),fullPage:true});
   await page.locator('.primary-nav [data-view="overview"]').click();
+  await page.locator('[data-pulse-date="' + hourlyFixtureDay + '"]').click();
+  await expect(page.locator("#pulseModels tbody tr").first()).toBeVisible();
+  await page.locator("#returnToRange").click();
   await page.locator("#filterButton").click();
   await page.locator("#filterMode").selectOption("regular");
   await page.locator("#applyFilters").click();
@@ -840,7 +849,7 @@ test("custom minute range queries real event totals, validates bounds, and uses 
     await page.locator('[data-overview-range="custom"]').click();
     await expect(page.locator("#rangeStart")).toHaveValue(start);
     await expect(page.locator("#overviewTotal")).toHaveText("60");
-    await page.locator("#localeButton").click();
+    await clickTool(page, "#localeButton");
     await expect(page.locator("#rangeNow")).toHaveText("Now");
     await expect(page.locator("#queryRange")).toHaveText("Query usage");
     await expect(page.locator("#overviewExactTotal")).toHaveText("Exact total: 60 tokens");
@@ -975,6 +984,7 @@ test("discovery warnings explain unavailable sources in both locales", async ({ 
     ["en", "Some session files are unavailable; check paths or backups", "Codex state index unavailable; scanning directories"]
   ]) {
     await page.goto(`${baseURL}/?lang=${locale}`, { waitUntil: "networkidle" });
+    await page.locator("#coverageBanner > summary").click();
     await page.locator("#warningButton").click();
     await expect(page.locator("#warningList code")).toHaveText([missing, schema]);
     await expect(page.locator("#warningList .warning-row")).toHaveCount(2);
@@ -987,13 +997,6 @@ test("calendar ranges advance on an idle ledger in its accounting timezone", asy
     const page = await context.newPage();
     await page.clock.setFixedTime(new Date("2026-07-01T00:30:00Z"));
     await page.goto(dashboardURL, { waitUntil: "networkidle" });
-    const month = page.waitForRequest((request) => {
-      const url = new URL(request.url());
-      return url.pathname === "/api/v1/cost-estimate" && url.searchParams.get("since") === "2026-07-01";
-    });
-    await page.locator('.primary-nav [data-view="daily"]').click();
-    await month;
-    await page.locator('.primary-nav [data-view="overview"]').click();
     await page.locator('[data-overview-range="today"]').click();
     const tomorrow = page.waitForRequest((request) => {
       const url = new URL(request.url());

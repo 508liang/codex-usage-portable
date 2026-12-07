@@ -95,11 +95,11 @@ func (s *Server) cachedSessionRows(ctx context.Context, filter model.Filter, lim
 }
 
 func (s *Server) cachedSessionEstimates(ctx context.Context, queryKey sessionQueryKey, filter model.Filter, items []store.SessionRow, data *store.Store) ([]sessionEstimateResponseItem, bool, error) {
-	overrides, err := s.pricingOverrides()
+	settings, err := s.pricingSettings()
 	if err != nil {
 		return nil, false, err
 	}
-	encoded, err := json.Marshal(overrides)
+	encoded, err := json.Marshal(settings)
 	if err != nil {
 		return nil, false, err
 	}
@@ -110,7 +110,7 @@ func (s *Server) cachedSessionEstimates(ctx context.Context, queryKey sessionQue
 	builders := make(map[string]*pricing.Builder, len(items))
 	sessionIDs := make([]string, 0, len(items))
 	for _, item := range items {
-		builder, buildErr := pricing.NewBuilderForBasis(overrides, filter.CostBasis, data.Location())
+		builder, buildErr := settings.NewBuilder(filter.CostBasis, data.Location())
 		if buildErr != nil {
 			return nil, false, buildErr
 		}

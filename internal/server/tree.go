@@ -180,7 +180,7 @@ func (s *Server) handleSessionTree(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) priceTree(ctx context.Context, data *store.Store, filter model.Filter, items []taskNode) error {
-	overrides, err := s.pricingOverrides()
+	settings, err := s.pricingSettings()
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (s *Server) priceTree(ctx context.Context, data *store.Store, filter model.
 		builders := map[string]*pricing.Builder{}
 		ids := []string{}
 		for _, item := range items[start:end] {
-			b, err := pricing.NewBuilderForBasis(overrides, filter.CostBasis, data.Location())
+			b, err := settings.NewBuilder(filter.CostBasis, data.Location())
 			if err != nil {
 				return err
 			}

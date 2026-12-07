@@ -27,15 +27,15 @@ import (
 )
 
 type Server struct {
-	Store                *store.Store
-	Scanner              *usage.Scanner
-	Homes                func() ([]string, error)
-	Address              string
-	Port                 int
-	Version              string
-	Updates              *updater.Manager
-	LoadPricingOverrides func() (map[string]pricing.Override, error)
-	SavePricingOverrides func(map[string]pricing.Override) error
+	Store               *store.Store
+	Scanner             *usage.Scanner
+	Homes               func() ([]string, error)
+	Address             string
+	Port                int
+	Version             string
+	Updates             *updater.Manager
+	LoadPricingSettings func() (pricing.Settings, error)
+	SavePricingSettings func(map[string]pricing.Override, *string) (pricing.Settings, error)
 
 	scanMu               sync.Mutex
 	pricingMu            sync.Mutex
@@ -144,12 +144,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	overrides, err := s.pricingOverrides()
+	settings, err := s.pricingSettings()
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	encoded, _ := json.Marshal(overrides)
+	encoded, _ := json.Marshal(settings)
 	homes, _ := s.Homes()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":          s.Version,
@@ -299,12 +299,12 @@ func (s *Server) handleCostEstimate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bucket 只能是 day", http.StatusBadRequest)
 		return
 	}
-	overrides, err := s.pricingOverrides()
+	settings, err := s.pricingSettings()
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	builder, err := pricing.NewBuilderForBasis(overrides, filter.CostBasis, s.Store.Location())
+	builder, err := settings.NewBuilder(filter.CostBasis, s.Store.Location())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -314,6 +314,7 @@ func (s *Server) handleCostEstimate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := builder.Report()
+	report.CostMultiplier = settings.CostMultiplier
 	// Custom ranges may span arbitrary dates. Keep their event totals intact
 	// without allocating a zero-filled calendar for the entire interval.
 	if r.URL.Query().Get("fill_days") != "0" {
@@ -334,6 +335,7 @@ type pricingCatalogResponse struct {
 	CatalogAsOf     string                      `json:"catalog_as_of"`
 	Catalog         []pricing.CatalogEntry      `json:"catalog"`
 	Overrides       map[string]pricing.Override `json:"overrides"`
+	CostMultiplier  string                      `json:"cost_multiplier"`
 	UnpricedModels  []model.BreakdownItem       `json:"unpriced_models"`
 }
 
@@ -342,12 +344,12 @@ func (s *Server) handlePricing(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, http.MethodGet)
 		return
 	}
-	overrides, err := s.pricingOverrides()
+	settings, err := s.pricingSettings()
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	response, err := s.pricingResponse(r.Context(), overrides)
+	response, err := s.pricingResponse(r.Context(), settings)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -360,7 +362,7 @@ func (s *Server) handlePricingOverrides(w http.ResponseWriter, r *http.Request) 
 		methodNotAllowed(w, http.MethodPut)
 		return
 	}
-	if s.SavePricingOverrides == nil {
+	if s.SavePricingSettings == nil {
 		http.Error(w, "当前运行模式不支持保存定价覆写", http.StatusNotImplemented)
 		return
 	}
@@ -368,7 +370,8 @@ func (s *Server) handlePricingOverrides(w http.ResponseWriter, r *http.Request) 
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	var payload struct {
-		Overrides *map[string]pricing.Override `json:"overrides"`
+		Overrides      *map[string]pricing.Override `json:"overrides"`
+		CostMultiplier *string                      `json:"cost_multiplier"`
 	}
 	if err := decoder.Decode(&payload); err != nil {
 		http.Error(w, "无效请求体: "+err.Error(), http.StatusBadRequest)
@@ -387,15 +390,21 @@ func (s *Server) handlePricingOverrides(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if payload.CostMultiplier != nil {
+		if err := pricing.ValidateCostMultiplier(*payload.CostMultiplier); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	s.pricingMu.Lock()
-	err = s.SavePricingOverrides(normalized)
+	settings, err := s.SavePricingSettings(normalized, payload.CostMultiplier)
 	s.pricingMu.Unlock()
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	s.sessionEstimateCache.clear()
-	response, err := s.pricingResponse(r.Context(), normalized)
+	response, err := s.pricingResponse(r.Context(), settings)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -403,25 +412,27 @@ func (s *Server) handlePricingOverrides(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) pricingOverrides() (map[string]pricing.Override, error) {
-	if s.LoadPricingOverrides == nil {
-		return nil, nil
+func (s *Server) pricingSettings() (pricing.Settings, error) {
+	if s.LoadPricingSettings == nil {
+		return pricing.Settings{CostMultiplier: pricing.DefaultCostMultiplier}, nil
 	}
 	s.pricingMu.Lock()
 	defer s.pricingMu.Unlock()
-	overrides, err := s.LoadPricingOverrides()
+	settings, err := s.LoadPricingSettings()
 	if err != nil {
-		return nil, err
+		return pricing.Settings{}, err
 	}
-	return pricing.NormalizeOverrides(overrides)
+	settings.Overrides, err = pricing.NormalizeOverrides(settings.Overrides)
+	return settings, err
 }
 
-func (s *Server) pricingResponse(ctx context.Context, overrides map[string]pricing.Override) (pricingCatalogResponse, error) {
+func (s *Server) pricingResponse(ctx context.Context, settings pricing.Settings) (pricingCatalogResponse, error) {
 	items, err := s.Store.Breakdown(ctx, model.Filter{}, "model", 500)
 	if err != nil {
 		return pricingCatalogResponse{}, err
 	}
 	unpriced := make([]model.BreakdownItem, 0)
+	overrides := settings.Overrides
 	for _, item := range items {
 		_, found, resolveErr := pricing.Resolve(item.Key, overrides)
 		if resolveErr != nil {
@@ -436,7 +447,7 @@ func (s *Server) pricingResponse(ctx context.Context, overrides map[string]prici
 	}
 	return pricingCatalogResponse{
 		FastRulesAsOf: pricing.FastRulesAsOf, FastRulesSource: pricing.FastRulesSource, Basis: pricing.Basis, Currency: pricing.Currency, CatalogAsOf: pricing.CatalogAsOf,
-		Catalog: pricing.Catalog(), Overrides: overrides, UnpricedModels: unpriced,
+		Catalog: pricing.Catalog(), Overrides: overrides, CostMultiplier: settings.CostMultiplier, UnpricedModels: unpriced,
 	}, nil
 }
 

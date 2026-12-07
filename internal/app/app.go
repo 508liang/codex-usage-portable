@@ -196,16 +196,18 @@ func openState() (*runtimeState, error) {
 			}
 			return config.CodexHomes(current)
 		},
-		LoadPricingOverrides: func() (map[string]pricing.Override, error) {
+		LoadPricingSettings: func() (pricing.Settings, error) {
 			current, loadErr := config.Load(paths)
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			return current.PricingOverrides, nil
+			return pricing.Settings{Overrides: current.PricingOverrides, CostMultiplier: current.CostMultiplier}, loadErr
 		},
-		SavePricingOverrides: func(overrides map[string]pricing.Override) error {
-			_, err := config.Update(paths, func(cfg *config.Config) { cfg.PricingOverrides = overrides })
-			return err
+		SavePricingSettings: func(overrides map[string]pricing.Override, multiplier *string) (pricing.Settings, error) {
+			current, err := config.Update(paths, func(cfg *config.Config) {
+				cfg.PricingOverrides = overrides
+				if multiplier != nil {
+					cfg.CostMultiplier = *multiplier
+				}
+			})
+			return pricing.Settings{Overrides: current.PricingOverrides, CostMultiplier: current.CostMultiplier}, err
 		},
 		Address: cfg.ListenAddress, Port: cfg.Port, Version: Version,
 	}

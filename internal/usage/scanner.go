@@ -159,7 +159,7 @@ func (s *Scanner) scanPass(ctx context.Context, homes []string) (ScanResult, err
 				}
 				continue
 			}
-			if !strings.EqualFold(filepath.Ext(path), ".jsonl") {
+			if !isRollout(path) {
 				continue
 			}
 			files++
@@ -212,6 +212,7 @@ func (e *RebuildRequiredError) Error() string {
 
 func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, meta model.SessionInfo, info os.FileInfo) (fileScanResult, error) {
 	var result fileScanResult
+	compressed := compressedRollout(path)
 	cursor, exists, err := s.Store.GetCursor(ctx, path)
 	if err != nil {
 		return result, err
@@ -222,7 +223,9 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 			return result, err
 		}
 		pendingForkReplay := cursor.ForkedFromID != "" && cursor.ReplayOffset == 0 && cursor.Offset == 0
-		if cursor.Offset >= info.Size() && cursor.Size == info.Size() &&
+		// Offset counts decoded bytes. Size and modification time describe the
+		// file on disk and let repeat scans skip unchanged compressed rollouts.
+		if (compressed || cursor.Offset >= info.Size()) && cursor.Size == info.Size() &&
 			!pendingForkReplay &&
 			cursor.ModifiedNanos == info.ModTime().UnixNano() {
 			if err := s.backfillJSONLModes(ctx, home, path, cursor); err != nil {
@@ -234,7 +237,7 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 			return result, nil
 		}
 		switch {
-		case cursor.Offset > info.Size() || cursor.Size > info.Size():
+		case (!compressed && cursor.Offset > info.Size()) || cursor.Size > info.Size():
 			return result, &RebuildRequiredError{Kind: "rollout_truncated", Path: path,
 				Detail: fmt.Sprintf("文件从 %d 缩短到 %d", cursor.Size, info.Size())}
 		case cursor.Size == info.Size() && cursor.ModifiedNanos != 0 && cursor.ModifiedNanos != info.ModTime().UnixNano():
@@ -330,15 +333,16 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 			return result, err
 		}
 	}
-	file, err := os.Open(path)
+	file, err := openRolloutInput(path, cursor.Offset)
 	if err != nil {
 		return result, err
 	}
 	defer file.Close()
-	if _, err := file.Seek(cursor.Offset, io.SeekStart); err != nil {
-		return result, err
+	var stream io.Reader = file
+	if !compressed {
+		stream = io.LimitReader(file, info.Size()-cursor.Offset)
 	}
-	reader := bufio.NewReaderSize(io.LimitReader(file, info.Size()-cursor.Offset), 64<<10)
+	reader := bufio.NewReaderSize(stream, 64<<10)
 	committedOffset := cursor.Offset
 	for {
 		if err := ctx.Err(); err != nil {
@@ -838,12 +842,16 @@ type rolloutInspection struct {
 // baseline and the first last_token_usage remains child usage.
 func (s *Scanner) inspectRollout(ctx context.Context, path string, size int64) (rolloutInspection, error) {
 	var out rolloutInspection
-	file, err := os.Open(path)
+	file, err := openRolloutInput(path, 0)
 	if err != nil {
 		return out, err
 	}
 	defer file.Close()
-	reader := bufio.NewReaderSize(io.LimitReader(file, size), 64<<10)
+	var stream io.Reader = file
+	if !compressedRollout(path) {
+		stream = io.LimitReader(file, size)
+	}
+	reader := bufio.NewReaderSize(stream, 64<<10)
 	var offset, contextOffset int64
 	var contextTurn string
 	for {
@@ -1101,7 +1109,7 @@ func DiscoverHome(ctx context.Context, home string) HomeDiscovery {
 // rolloutName accepts state paths from another OS after a home is copied.
 func rolloutName(path string) string {
 	parts := strings.Split(strings.ReplaceAll(path, `\`, "/"), "/")
-	return strings.ToLower(parts[len(parts)-1])
+	return strings.TrimSuffix(strings.ToLower(parts[len(parts)-1]), ".zst")
 }
 
 func resolveStateRollout(ctx context.Context, home string, session model.SessionInfo, byName map[string][]string) string {
@@ -1135,7 +1143,7 @@ func resolveStateRollout(ctx context.Context, home string, session model.Session
 // Read a bounded prefix, never a full transcript or a copied parent metadata
 // record later in a fork. Incomplete or unverified headers remain unresolved.
 func rolloutOwner(ctx context.Context, path string) string {
-	file, err := os.Open(path)
+	file, err := openRolloutInput(path, 0)
 	if err != nil {
 		return ""
 	}
@@ -1177,7 +1185,7 @@ func walkRollouts(home string) []string {
 			if entry.IsDir() {
 				return nil
 			}
-			if strings.EqualFold(filepath.Ext(entry.Name()), ".jsonl") {
+			if isRollout(entry.Name()) {
 				if canonical, canonicalErr := canonicalPath(path); canonicalErr == nil {
 					out = append(out, canonical)
 				}

@@ -21,7 +21,7 @@ func TestEvaluateGPT6AstraEventUsesPublishedRates(t *testing.T) {
 	if err := aggregate.add(evaluated); err != nil {
 		t.Fatal(err)
 	}
-	estimate := aggregate.estimate()
+	estimate := aggregate.estimate(fullPrice)
 	if estimate.USD != "0.013450000" || estimate.RegularInputUSD != "0.007000000" || estimate.CachedInputUSD != "0.000200000" || estimate.CacheWriteInputUSD != "0.001250000" || estimate.OutputUSD != "0.005000000" {
 		t.Fatalf("unexpected GPT-6 Astra estimate: %#v", estimate)
 	}
@@ -43,7 +43,7 @@ func TestEvaluateEventSeparatesOverlappingTokenCategories(t *testing.T) {
 	if err := aggregate.add(evaluated); err != nil {
 		t.Fatal(err)
 	}
-	estimate := aggregate.estimate()
+	estimate := aggregate.estimate(fullPrice)
 	if estimate.USD != "0.007225000" {
 		t.Fatalf("unexpected estimate %s", estimate.USD)
 	}
@@ -111,7 +111,7 @@ func TestEvaluateEventAlwaysUsesStandardShortContextRates(t *testing.T) {
 	if err := aggregate.add(evaluated); err != nil {
 		t.Fatal(err)
 	}
-	if got := aggregate.estimate().USD; got != "1.530000000" {
+	if got := aggregate.estimate(fullPrice).USD; got != "1.530000000" {
 		t.Fatalf("unexpected short-context estimate %s", got)
 	}
 	if evaluated.pricedTokens != 301000 || evaluated.unpricedTokens != 0 || len(evaluated.reasons) != 0 {

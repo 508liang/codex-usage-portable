@@ -127,16 +127,17 @@ export async function captureAssets(browser, baseURL, locale, outDir, viewport) 
     await settle(page);
     await shot(page, "range3", { ...rangeFocus, exact: "#overviewExactTotal", totalCard: ".token-metric" });
 
-    // Calendar with the Standard / Fast split of one day.
-    await page.locator("#tab-daily").click();
+    // Drill down from the date range to one day.
+    await page.locator('[data-overview-range="30d"]').click();
+    await page.locator("#trendDailyTab").click();
+    await scrollTo(page, "#usageTrendPanel", 80);
+    const cell = '[data-pulse-date="2026-09-17"]';
+    const dayFocus = { grid: "#pulseBelt", cell, dayCard: "#pulseModelPanel" };
+    await shot(page, "calendar", dayFocus);
+    await page.locator(cell).click();
+    await expect(page.locator("#pulseModels tbody tr").first()).toBeVisible();
     await settle(page);
-    const dayCard = await page.locator("#dayTotal").evaluateHandle(node => node.closest(".surface") || node.parentElement.parentElement);
-    const calendarFocus = { grid: "#calendarGrid", cell: '[data-calendar-date="2026-09-17"]', dayCard, dayTotal: "#dayTotal", dayModes: "#dayModes", composition: "#dayComposition" };
-    await shot(page, "calendar", calendarFocus);
-    await page.locator('[data-calendar-date="2026-09-17"]').click();
-    await expect(page.locator("#dayTotal")).not.toHaveText("0");
-    await settle(page);
-    await shot(page, "calendarPeak", calendarFocus);
+    await shot(page, "calendarPeak", { ...dayFocus, dayTotal: "#pulseTotal", dayModes: "#pulseModelsTitle", composition: "#pulseModels" });
 
     // Details: by model, then by project.
     await page.locator("#tab-details").click();
@@ -191,6 +192,7 @@ export async function captureAssets(browser, baseURL, locale, outDir, viewport) 
     await children.evaluate(node => node.remove());
 
     // Export dialog.
+    await page.locator("#toolsMenu > summary").click();
     await page.locator("#exportButton").click();
     await expect(page.locator("#exportJson")).toHaveAttribute("href", /^data:application\/json/);
     await delay(300);
@@ -202,6 +204,7 @@ export async function captureAssets(browser, baseURL, locale, outDir, viewport) 
     await page.locator('[data-overview-range="30d"]').click();
     await page.evaluate(() => window.scrollTo(0, 0));
     await settle(page);
+    await page.locator("#toolsMenu > summary").click();
     await shot(page, "light", { hero: ".hero-metrics", theme: "#themeButton", locale: "#localeButton" });
     await page.locator("#themeButton").click();
     await settle(page);

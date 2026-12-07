@@ -1,4 +1,14 @@
 import { test, expect } from "@playwright/test";
+async function openTools(page) {
+  const menu = page.locator("#toolsMenu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("summary").click();
+}
+
+async function clickTool(page, selector) {
+  await openTools(page);
+  await page.locator(selector).click();
+}
+
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,9 +83,9 @@ test("Pages subpath loads the canonical UI with synthetic-only APIs", async ({ p
   expect(external).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
 
-  await page.locator(".primary-nav").getByRole("tab", { name: "Daily" }).click();
-  await expect(page.getByRole("heading", { name: "Daily usage" })).toBeVisible();
-  await expect(page.locator("[data-calendar-date]").first()).toBeVisible();
+  await trend.getByRole("tab", { name: "Daily" }).click();
+  await page.locator("[data-pulse-date]:not(.zero)").last().click();
+  await expect(page.locator("#pulseModels tbody tr").first()).toBeVisible();
   await page.getByRole("tab", { name: "Details" }).click();
   await expect(page.getByRole("heading", { name: "Session details" })).toBeVisible();
 
@@ -96,7 +106,7 @@ test("Pages subpath loads the canonical UI with synthetic-only APIs", async ({ p
   await expect(page.locator(".filter-chip")).toContainText("Agent · subagent");
   await expect.poll(() => page.locator(".session-row").count()).toBeLessThan(initialSessions);
 
-  await page.locator("#exportButton").click();
+  await clickTool(page, "#exportButton");
   await expect(page.locator("#exportJson")).toHaveAttribute("href", /^data:application\/json/);
   await expect(page.locator("#exportCsv")).toHaveAttribute("href", /^data:text\/csv/);
 });
@@ -104,6 +114,7 @@ test("Pages subpath loads the canonical UI with synthetic-only APIs", async ({ p
 test("synthetic modes, Fast pricing, and export follow the accounting contract", async ({page}) => {
   await page.goto(`${baseURL}?lang=en&scenario=diagnostics`, {waitUntil:"networkidle"});
   await expect(page.locator("#coverageBanner")).toBeVisible();
+  await page.locator("#coverageBanner > summary").click();
   await page.locator("#warningButton").click();
   await expect(page.getByText("Raw diagnostic").first()).toBeVisible();
   await page.locator("#warningsDialog [data-close]").click();
@@ -214,7 +225,7 @@ test("language priority, persistence, ARIA, pricing, scan, theme, and mobile lay
   await expect(page.locator("#machinePill")).toHaveAttribute("aria-label", /Current machine:/);
   await expect(page.locator("#overviewSubtitle")).toHaveText("Past 7 local calendar days");
 
-  await page.locator("#localeButton").click();
+  await clickTool(page, "#localeButton");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   expect(await page.evaluate(() => localStorage.getItem("codex-usage-locale"))).toBe("zh-CN");
   expect(new URL(page.url()).searchParams.get("lang")).toBe("zh-CN");
@@ -228,13 +239,14 @@ test("language priority, persistence, ARIA, pricing, scan, theme, and mobile lay
   await page.locator("#savePricing").click();
   await expect(page.getByText("本机定价已保存，费用已重新估算")).toBeVisible();
 
-  await page.locator("#scanButton").click();
+  await clickTool(page, "#scanButton");
   await expect(page.getByText(/扫描完成：新增 2 个事件/)).toBeVisible();
-  await page.locator("#themeButton").click();
+  await clickTool(page, "#themeButton");
   await expect(page.locator("html")).toHaveAttribute("data-theme", /light|dark/);
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await openTools(page);
   await expect(page.locator("#localeButton")).toBeVisible();
 });
 
@@ -276,7 +288,7 @@ test("task tree collapses subtask rows and stays usable on narrow screens", asyn
   await expect(rows).toHaveCount(initial);
   await expect(page.locator(".tree-subtotal").first()).toContainText("含子任务");
   await page.screenshot({path:testInfo.outputPath("task-tree-desktop.png"),fullPage:true});
-  await page.locator("#themeButton").click();
+  await clickTool(page, "#themeButton");
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({path:testInfo.outputPath("task-tree-mobile-dark.png"),fullPage:true});

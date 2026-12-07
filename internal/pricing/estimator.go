@@ -50,24 +50,26 @@ type ModelEstimate struct {
 }
 
 type Report struct {
-	FastRulesAsOf string          `json:"fast_rules_as_of"`
-	Modes         model.ModeUsage `json:"modes"`
-	Basis         string          `json:"basis"`
-	Currency      string          `json:"currency"`
-	CatalogAsOf   string          `json:"catalog_as_of"`
-	Bucket        string          `json:"bucket"`
-	Summary       Estimate        `json:"summary"`
-	Points        []ReportPoint   `json:"points"`
-	Models        []ModelEstimate `json:"models"`
+	CostMultiplier string          `json:"cost_multiplier,omitempty"`
+	FastRulesAsOf  string          `json:"fast_rules_as_of"`
+	Modes          model.ModeUsage `json:"modes"`
+	Basis          string          `json:"basis"`
+	Currency       string          `json:"currency"`
+	CatalogAsOf    string          `json:"catalog_as_of"`
+	Bucket         string          `json:"bucket"`
+	Summary        Estimate        `json:"summary"`
+	Points         []ReportPoint   `json:"points"`
+	Models         []ModelEstimate `json:"models"`
 }
 
 type Builder struct {
-	location  *time.Location
-	basis     string
-	overrides map[string]Override
-	summary   aggregate
-	points    map[string]*aggregate
-	models    map[string]*aggregate
+	location       *time.Location
+	basis          string
+	overrides      map[string]Override
+	costMultiplier int64
+	summary        aggregate
+	points         map[string]*aggregate
+	models         map[string]*aggregate
 }
 
 type aggregate struct {
@@ -105,7 +107,7 @@ func NewBuilder(overrides map[string]Override) (*Builder, error) {
 		return nil, err
 	}
 	return &Builder{
-		overrides: normalized, basis: Basis,
+		overrides: normalized, basis: Basis, costMultiplier: fullPrice,
 		points: map[string]*aggregate{},
 		models: map[string]*aggregate{},
 	}, nil
@@ -119,7 +121,7 @@ func (b *Builder) AddToSummary(event model.UsageEvent) error {
 	return b.summary.add(evaluated)
 }
 
-func (b *Builder) Summary() Estimate { return b.summary.estimate() }
+func (b *Builder) Summary() Estimate { return b.summary.estimate(b.costMultiplier) }
 
 func (b *Builder) Add(event model.UsageEvent) error {
 	evaluated, err := evaluateWithBasis(event, b.overrides, b.basis)
@@ -170,12 +172,12 @@ func (b *Builder) Report() Report {
 		pointTime, _ := time.Parse("2006-01-02", key)
 		points = append(points, ReportPoint{
 			Date: key, Time: pointTime,
-			Usage: item.usage, Modes: item.modes, Estimate: item.estimate(),
+			Usage: item.usage, Modes: item.modes, Estimate: item.estimate(b.costMultiplier),
 		})
 	}
 	models := make([]ModelEstimate, 0, len(b.models))
 	for key, item := range b.models {
-		models = append(models, ModelEstimate{Key: key, Usage: item.usage, Modes: item.modes, Estimate: item.estimate()})
+		models = append(models, ModelEstimate{Key: key, Usage: item.usage, Modes: item.modes, Estimate: item.estimate(b.costMultiplier)})
 	}
 	sort.Slice(models, func(i, j int) bool {
 		if models[i].Usage.Total == models[j].Usage.Total {
@@ -185,7 +187,7 @@ func (b *Builder) Report() Report {
 	})
 	return Report{
 		Basis: b.basis, FastRulesAsOf: FastRulesAsOf, Modes: b.summary.modes, Currency: Currency, CatalogAsOf: CatalogAsOf, Bucket: "day",
-		Summary: b.summary.estimate(), Points: points, Models: models,
+		Summary: b.Summary(), Points: points, Models: models,
 	}
 }
 
@@ -245,7 +247,7 @@ func FillDaily(report Report, since, until, now time.Time, locations ...*time.Lo
 		points = append(points, ReportPoint{
 			Date:     date,
 			Time:     time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC),
-			Estimate: aggregate{}.estimate(),
+			Estimate: aggregate{}.estimate(fullPrice),
 		})
 	}
 	report.Points = points
@@ -437,7 +439,7 @@ func (a *aggregate) add(event evaluatedEvent) error {
 	return nil
 }
 
-func (a aggregate) estimate() Estimate {
+func (a aggregate) estimate(multiplier int64) Estimate {
 	coverage := 0.0
 	if a.totalTokens > 0 {
 		coverage = float64(a.pricedTokens) / float64(a.totalTokens)
@@ -456,11 +458,11 @@ func (a aggregate) estimate() Estimate {
 		return reasons[i].Tokens > reasons[j].Tokens
 	})
 	return Estimate{
-		RegularModeUSD: formatNanoUSD(a.regularModeNano), FastModeUSD: formatNanoUSD(a.fastModeNano), UltrafastModeUSD: formatNanoUSD(a.ultrafastModeNano),
-		StandardBaseUSD: formatNanoUSD(a.baseNano), FastSurchargeUSD: formatNanoUSD(a.surchargeNano),
-		USD: formatNanoUSD(a.totalNano), RegularInputUSD: formatNanoUSD(a.regularNano),
-		CachedInputUSD: formatNanoUSD(a.cachedNano), CacheWriteInputUSD: formatNanoUSD(a.cacheWriteNano),
-		OutputUSD: formatNanoUSD(a.outputNano), PricedTokens: a.pricedTokens,
+		RegularModeUSD: discountedUSD(a.regularModeNano, multiplier), FastModeUSD: discountedUSD(a.fastModeNano, multiplier), UltrafastModeUSD: discountedUSD(a.ultrafastModeNano, multiplier),
+		StandardBaseUSD: discountedUSD(a.baseNano, multiplier), FastSurchargeUSD: discountedUSD(a.surchargeNano, multiplier),
+		USD: discountedUSD(a.totalNano, multiplier), RegularInputUSD: discountedUSD(a.regularNano, multiplier),
+		CachedInputUSD: discountedUSD(a.cachedNano, multiplier), CacheWriteInputUSD: discountedUSD(a.cacheWriteNano, multiplier),
+		OutputUSD: discountedUSD(a.outputNano, multiplier), PricedTokens: a.pricedTokens,
 		UnpricedTokens: a.unpricedTokens, CoverageRatio: coverage, Reasons: reasons,
 	}
 }

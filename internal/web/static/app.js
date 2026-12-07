@@ -102,7 +102,7 @@ function resetDisplayPreferences() {
 
 const state = {
   view: "overview",
-  viewVisited: { overview: true, daily: false, details: false },
+  viewVisited: { overview: true, details: false },
   overviewRange: "7d",
   customRange: null,
   customRangeLoading: false,
@@ -119,10 +119,7 @@ const state = {
   hourlyPointDate: "",
   pulsePoints: [],
   pulseDate: "",
-  monthCursor: null,
-  selectedDate: "",
-  monthReport: null,
-  dailyInitialSelection: true,
+  overviewModels: [],
   pricing: null,
   filterOptions: null,
   dataRevision: null,
@@ -131,7 +128,7 @@ const state = {
   dataQualityNotes: [],
   sessionSearch: "",
   sessionView: "list", treeOffset: 0, treeItems: [], treeCollapsed: new Set(),
-  requestSerial: { overview: 0, hourly: 0, hourlyContext: 0, daily: 0, day: 0, breakdown: 0, sessions: 0, estimates: 0 }
+  requestSerial: { overview: 0, pulseModels: 0, hourly: 0, hourlyContext: 0, breakdown: 0, sessions: 0, estimates: 0 }
 };
 
 const responseCache = new Map();
@@ -170,7 +167,6 @@ const measuredMinute = (date) => {
 };
 const measuredDateKey = (date) => measuredMinute(date).slice(0, 10);
 const todayKey = () => measuredDateKey(new Date());
-const accountingMonth = () => dateFromKey(`${todayKey().slice(0, 7)}-01`);
 const emptyUsage = () => ({ input: 0, cached_input: 0, cache_write_input: 0, output: 0, reasoning_output: 0, total: 0 });
 const usageTotal = (usage = {}) => Number(usage.total || (Number(usage.input || 0) + Number(usage.output || 0)) || 0);
 
@@ -308,14 +304,7 @@ function syncRangeControls() {
     : t("details.pickDate");
 }
 
-function monthBounds(cursor = state.monthCursor || accountingMonth()) {
-  const start = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
-  const end = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
-  return { since: dateKey(start), until: dateKey(end) };
-}
-
 function currentBounds() {
-  if (state.view === "daily") return monthBounds();
   if (state.view === "details") return rangeBounds(state.detailRange);
   return rangeBounds(state.overviewRange);
 }
@@ -610,13 +599,7 @@ function resetDataSelections() {
   if (filteredDate && !Number.isNaN(parsed.getTime()) && dateKey(parsed) === filteredDate) {
     state.followHourlyDate = false;
     state.hourlyDate = filteredDate;
-    state.monthCursor = new Date(parsed.getFullYear(), parsed.getMonth(), 1);
-    state.selectedDate = filteredDate;
-    state.dailyInitialSelection = false;
-    return;
   }
-  state.selectedDate = "";
-  state.dailyInitialSelection = true;
 }
 
 function applyFiltersFromForm() {
@@ -665,11 +648,12 @@ async function loadOverview({ preserve = false } = {}) {
       $("#overviewTokenModes").textContent = "";
       $("#overviewTokenBreakdown").textContent = "";
       $("#overviewCostModes").textContent = "";
-      $("#overviewCostNote").textContent = "";
+      $("#overviewCostNote").hidden = true;
+      $("#overviewPricingRules").textContent = "";
       $("#overviewCoverage").textContent = t("overview.estimating");
       $("#overviewCoverageBar").style.width = "0%";
+      state.overviewModels = [];
       renderPulse([]);
-      renderOverviewModels([]);
     }
   }
   loadHourlyUsage({ preserve: preserve || state.hourlyLoaded });
@@ -1020,6 +1004,8 @@ function switchTrendView(next) {
   });
   $("#trendHourlyPane").hidden = next !== "hourly";
   $("#trendDailyPane").hidden = next !== "daily";
+  $("#trendHourlyHeading").hidden = next !== "hourly";
+  $("#trendDailyHeading").hidden = next !== "daily";
   if (next === "hourly" && state.hourlyPoints.length) renderHourlyLine(state.hourlyPoints);
   if (next === "daily" && state.pulsePoints.length) renderPulse(state.pulsePoints);
 }
@@ -1050,10 +1036,13 @@ function renderOverviewCost(cost) {
   $("#overviewCoverage").textContent = estimateLabel(estimate);
   $("#overviewCoverageBar").style.width = `${Math.max(0, Math.min(100, Number(estimate.coverage_ratio || 0) * 100))}%`;
   const reasons = reasonSummary(estimate);
-  $("#overviewCostNote").textContent = costRulesDate(cost);
-  $("#overviewCostNote").title = reasons;
+  const factor = Number(cost.cost_multiplier ?? 1);
+  $("#overviewCostNote").hidden = factor >= 1;
+  $("#overviewCostNote").textContent = factor < 1 ? t("pricing.costMultiplierActive", { factor: i18n.formatNumber(factor) }) : "";
+  $("#overviewPricingRules").textContent = costRulesDate(cost);
+  $("#overviewPricingRules").title = reasons;
+  state.overviewModels = cost.models || [];
   renderPulse(cost.points || []);
-  renderOverviewModels(cost.models || []);
 }
 
 function renderPulse(allPoints) {
@@ -1073,19 +1062,19 @@ function renderPulse(allPoints) {
   }
   const max = Math.max(...points.map((point) => usageTotal(point.usage)), 1);
   const availableDates = new Set(points.map((point) => point.date));
-  if (!state.pulseDate || !availableDates.has(state.pulseDate)) {
-    state.pulseDate = [...points].reverse().find((point) => usageTotal(point.usage) > 0)?.date || points.at(-1).date;
-  }
+  if (!availableDates.has(state.pulseDate)) state.pulseDate = "";
+  const availableDay = state.pulseDate || points.at(-1).date;
   belt.style.minWidth = points.length > 18 ? `${points.length * 38}px` : "100%";
   belt.innerHTML = points.map((point) => {
     const total = usageTotal(point.usage);
-    const height = total ? Math.max(5, total / max * 118) : 2;
+    const height = total ? Math.max(5, total / max * 94) : 2;
     const selected = point.date === state.pulseDate;
     const date = dateFromKey(point.date);
     const label = t("dynamic.dayAria", { date: i18n.formatDate(date, { month: "long", day: "numeric" }), tokens: fullToken(total), estimate: estimateLabel(point.estimate) });
-    return `<button class="pulse-day pressable ${selected ? "selected" : ""} ${total ? "" : "zero"}" type="button" role="option" data-pulse-date="${point.date}" aria-selected="${selected}" tabindex="${selected ? "0" : "-1"}" aria-label="${escapeHTML(`${label} / ${modeText(point)}`)}"><span class="pulse-bar-space"><i class="pulse-bar" style="--pulse-height:${Math.max(2,usageTotal(point.usage)/max*118)}px"></i><i class="pulse-fast-bar" style="--pulse-height:${usageTotal(modesFor(point).fast)/max*118}px"></i></span><time datetime="${point.date}">${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}</time></button>`;
+    return `<button class="pulse-day pressable ${selected ? "selected" : ""} ${total ? "" : "zero"}" type="button" role="option" data-pulse-date="${point.date}" aria-selected="${selected}" tabindex="${point.date === availableDay ? "0" : "-1"}" aria-label="${escapeHTML(label)}"><span class="pulse-bar-space"><i class="pulse-bar" style="--pulse-height:${height}px"></i></span><time datetime="${point.date}">${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}</time></button>`;
   }).join("");
   const selectPoint = (date) => {
+    if (state.pulseDate === date && !$("#pulseModels").dataset.failed) return;
     state.pulseDate = date;
     $$('[data-pulse-date]', belt).forEach((button) => {
       const selected = button.dataset.pulseDate === date;
@@ -1096,8 +1085,13 @@ function renderPulse(allPoints) {
     renderPulseInspector(points.find((point) => point.date === date));
   };
   $$('[data-pulse-date]', belt).forEach((button) => {
-    button.addEventListener("click", () => selectPoint(button.dataset.pulseDate));
-    button.addEventListener("focus", () => selectPoint(button.dataset.pulseDate));
+    button.addEventListener("click", () => {
+      selectPoint(button.dataset.pulseDate);
+      const models = $("#pulseModelPanel");
+      if (models.getBoundingClientRect().top > window.innerHeight - 110) {
+        models.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      }
+    });
     button.addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
@@ -1105,11 +1099,12 @@ function renderPulse(allPoints) {
       const current = buttons.indexOf(button);
       const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, current + (event.key === "ArrowRight" ? 1 : -1)));
       buttons[next].focus();
+      selectPoint(buttons[next].dataset.pulseDate);
     });
   });
   renderPulseInspector(points.find((point) => point.date === state.pulseDate));
   requestAnimationFrame(() => {
-    const selected = $('[data-pulse-date].selected', belt);
+    const selected = $('[data-pulse-date][tabindex="0"]', belt);
     const scroller = $("#pulseScroll");
     if (selected && selected.offsetLeft + selected.offsetWidth > scroller.clientWidth) {
       scroller.scrollTo({ left: selected.offsetLeft - scroller.clientWidth + selected.offsetWidth + 8, behavior: reducedMotion() ? "auto" : "smooth" });
@@ -1118,98 +1113,51 @@ function renderPulse(allPoints) {
 }
 
 function renderPulseInspector(point) {
-  if (!point) {
-    for (const selector of ["#pulseDate", "#pulseTotal", "#pulseIO", "#pulseCost"]) $(selector).textContent = "—";
-    return;
-  }
+  const overviewDate = point?.date || state.filters.date;
+  const scope = overviewDate
+    ? i18n.formatDate(dateFromKey(overviewDate), { year: "numeric", month: "long", day: "numeric" })
+    : t("range." + state.overviewRange);
+  $("#pulseModelsTitle").textContent = t(point || state.filters.date ? "overview.dayModels" : "overview.rangeModels", { scope });
+  $("#returnToRange").hidden = !point || state.filters.date === point.date;
+  $("#pulseInspector").hidden = !point;
+  loadPulseModels(point);
+  if (!point) return;
   const date = dateFromKey(point.date);
   $("#pulseDate").textContent = i18n.formatDate(date, { month: "long", day: "numeric", weekday: "short" });
   $("#pulseTotal").textContent = formatToken(usageTotal(point.usage));
   $("#pulseTotal").title = modeText(point);
-  $("#pulseIO").textContent = formatToken(usageTotal(modesFor(point).fast));
-  $("#pulseCost").textContent = `${estimateDisplay(point.estimate)} · ${formatPercent(point.estimate?.coverage_ratio || 0)}`;
+  $("#pulseCost").textContent = estimateDisplay(point.estimate);
 }
 
-function renderOverviewModels(models) {
-  $("#modelCount").textContent = models.length ? t("common.models", { count: i18n.formatNumber(models.length) }) : t("dynamic.noModelData");
-  const container = $("#overviewModels");
-  if (!models.length) {
-    container.innerHTML = `<div class="empty-state">${escapeHTML(t("dynamic.noModelsRange"))}</div>`;
+async function loadPulseModels(point) {
+  const serial = ++state.requestSerial.pulseModels;
+  const overviewSerial = state.requestSerial.overview;
+  const container = $("#pulseModels");
+  container.removeAttribute("aria-busy");
+  delete container.dataset.failed;
+  if (!point) {
+    renderDayModelTable(container, state.overviewModels, t("dynamic.noModelsRange"));
     return;
   }
-  const visible = models.slice(0, 6);
-  const max = Math.max(...visible.map((item) => usageTotal(item.usage)), 1);
-  container.innerHTML = visible.map((item) => {
-    const total = usageTotal(item.usage);
-    const cost = estimateDisplay(item.estimate);
-    const coverage = estimateTokens(item.estimate) ? formatPercent(item.estimate.coverage_ratio) : t("dynamic.unpriced");
-    return `<div class="rank-row"><span class="rank-name" title="${escapeHTML(item.key)}">${escapeHTML(item.key)}</span><span class="rank-signal" aria-hidden="true"><i style="width:${Math.max(1, total / max * 100)}%"></i></span><span class="rank-value" title="${fullToken(total)} Token">${formatToken(usageTotal(item.usage))}<small class="mode-fast">${acceleratedText(item)}</small><small>${cost} · ${coverage}</small></span></div>`;
-  }).join("");
-}
-
-async function loadDaily({ preserve = false } = {}) {
-  const serial = ++state.requestSerial.daily;
-  state.monthCursor ||= accountingMonth();
-  const bounds = monthBounds();
-  $("#monthLabel").textContent = i18n.formatDate(state.monthCursor, { year: "numeric", month: "long" });
-  syncDailyNavigator();
-  if (!preserve) $("#calendarGrid").innerHTML = `<div class="empty-state">${escapeHTML(t("dynamic.monthLoading"))}</div>`;
-  $("#view-daily").setAttribute("aria-busy", "true");
+  if (!usageTotal(point.usage)) {
+    renderDayModelTable(container, []);
+    return;
+  }
+  const isCurrent = () => serial === state.requestSerial.pulseModels && overviewSerial === state.requestSerial.overview;
+  container.setAttribute("aria-busy", "true");
+  renderDayModelTable(container, [], t("dynamic.modelsLoading"));
   try {
-    const report = await api(apiURL("/api/v1/cost-estimate", { ...bounds, bucket: "day" }));
-    if (serial !== state.requestSerial.daily) return;
-    const nonzero = (report.points || []).filter((point) => usageTotal(point.usage) > 0);
-    if (state.dailyInitialSelection && !nonzero.length) {
-      // Finding the latest active day only needs the lightweight token series;
-      // an all-history cost estimate would unnecessarily price every event.
-      const history = await api(apiURL("/api/v1/timeseries", { bucket: "day" }));
-      if (serial !== state.requestSerial.daily) return;
-      const latestPoint = [...(history.points || [])].reverse().find((point) => usageTotal(point.usage) > 0);
-      const latest = latestPoint ? { date: latestPoint.date || dateKey(new Date(latestPoint.time)) } : null;
-      state.dailyInitialSelection = false;
-      if (latest && !latest.date.startsWith(bounds.since.slice(0, 7))) {
-        const latestDate = dateFromKey(latest.date);
-        state.monthCursor = new Date(latestDate.getFullYear(), latestDate.getMonth(), 1);
-        state.selectedDate = latest.date;
-        await loadDaily();
-        return;
-      }
-    }
-    state.dailyInitialSelection = false;
-    state.monthReport = report;
-    chooseDailySelection(report.points || []);
-    syncDailyNavigator();
-    renderCalendar(report);
-    if (state.selectedDate) loadDailySelection(state.selectedDate);
+    const bounds = rangeBounds(state.overviewRange);
+    const report = await api(apiURL("/api/v1/cost-estimate", { ...bounds, date: point.date, fill_days: 0 }));
+    if (isCurrent()) renderDayModelTable(container, report.models || []);
   } catch (error) {
-    if (serial === state.requestSerial.daily) toast(t("dynamic.dailyError", { error: error.message }), true);
+    if (isCurrent()) {
+      container.dataset.failed = "true";
+      renderDayModelTable(container, [], t("dynamic.selectedError", { error: error.message }));
+    }
   } finally {
-    if (serial === state.requestSerial.daily) $("#view-daily").removeAttribute("aria-busy");
+    if (isCurrent()) container.removeAttribute("aria-busy");
   }
-}
-
-function chooseDailySelection(points) {
-  const selected = state.selectedDate && dateFromKey(state.selectedDate);
-  if (selected && !Number.isNaN(selected.getTime())
-    && selected.getFullYear() === state.monthCursor.getFullYear()
-    && selected.getMonth() === state.monthCursor.getMonth()) return;
-  const today = points.find((point) => point.date === todayKey());
-  if (today && usageTotal(today.usage) > 0) {
-    state.selectedDate = today.date;
-    return;
-  }
-  state.selectedDate = [...points].reverse().find((point) => usageTotal(point.usage) > 0)?.date || today?.date || points[0]?.date || "";
-}
-
-function syncDailyNavigator() {
-  const picker = $("#dailyDatePicker");
-  const fallback = dateKey(state.monthCursor);
-  picker.value = state.selectedDate || fallback;
-  picker.max = todayKey();
-  syncDatePickerDisplay("dailyDate", picker.value);
-  const currentMonth = accountingMonth();
-  $("#nextMonth").disabled = state.monthCursor >= currentMonth;
-  $("#currentDay").disabled = state.selectedDate === todayKey();
 }
 
 function syncDatePickerDisplay(prefix, value) {
@@ -1231,133 +1179,30 @@ function enableNativeDatePicker(picker) {
   });
 }
 
-function navigateDailyDate(value) {
-  const parsed = dateFromKey(value);
-  if (!value || Number.isNaN(parsed.getTime()) || dateKey(parsed) !== value || value > todayKey()) {
-    syncDailyNavigator();
+function renderDayModelTable(container, models, emptyText = t("dynamic.noModelsDay")) {
+  if (!models.length) {
+    container.innerHTML = `<p class="day-model-empty" role="status">${escapeHTML(emptyText)}</p>`;
     return;
   }
-  const sameMonth = parsed.getFullYear() === state.monthCursor.getFullYear() && parsed.getMonth() === state.monthCursor.getMonth();
-  state.dailyInitialSelection = false;
-  if (sameMonth && state.monthReport) {
-    selectCalendarDate(value);
-    syncDailyNavigator();
-    return;
-  }
-  state.monthCursor = new Date(parsed.getFullYear(), parsed.getMonth(), 1);
-  state.selectedDate = value;
-  loadDaily();
-}
-
-function renderCalendar(report) {
-  const points = report.points || [];
-  const byDate = new Map(points.map((point) => [point.date, point]));
-  const max = Math.max(...points.map((point) => usageTotal(point.usage)), 1);
-  const first = new Date(state.monthCursor.getFullYear(), state.monthCursor.getMonth(), 1);
-  const today = todayKey();
-  const daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const leading = (first.getDay() + 6) % 7;
-  const cells = [];
-  for (let index = 0; index < leading; index++) cells.push(`<span class="calendar-blank" aria-hidden="true"></span>`);
-  for (let day = 1; day <= daysInMonth; day++) {
-    const date = dateKey(new Date(first.getFullYear(), first.getMonth(), day));
-    const point = byDate.get(date) || { date, usage: emptyUsage(), estimate: {} };
-    const total = usageTotal(point.usage);
-    const strength = total ? Math.max(5, total / max * 100) : 0;
-    const selected = date === state.selectedDate;
-    const hasCost = Number(point.estimate?.priced_tokens || 0) > 0;
-    const aria = t("dynamic.calendarDayAria", { day: i18n.formatNumber(day), tokens: fullToken(total), estimate: estimateLabel(point.estimate) });
-    cells.push(`<button class="calendar-day pressable ${selected ? "selected" : ""} ${date === today ? "today" : ""} ${total ? "" : "zero"}" type="button" role="gridcell" data-calendar-date="${date}" aria-selected="${selected}" tabindex="${selected ? "0" : "-1"}" aria-label="${escapeHTML(`${aria} / ${modeText(point)}`)}"><span class="day-number">${i18n.formatNumber(day)}</span>${hasCost ? '<i class="cost-marker" aria-hidden="true"></i>' : ""}<span class="day-usage" aria-hidden="true"><i style="--day-strength:${strength}%"></i></span><span class="day-amount">${formatToken(usageTotal(point.usage))}</span><small class="day-fast-amount">${usageTotal(modesFor(point).ultrafast) ? t("mode.accelerated") : "Fast"} ${formatToken(usageTotal(modesFor(point).fast))}</small></button>`);
-  }
-  while (cells.length % 7) cells.push(`<span class="calendar-blank" aria-hidden="true"></span>`);
-  const grid = $("#calendarGrid");
-  grid.innerHTML = cells.join("");
-  const monthlyTokens = usageTotal(report.summary?.usage) || points.reduce((sum, point) => sum + usageTotal(point.usage), 0);
-  $("#monthSummary").textContent = `${modeText({usage: {total: monthlyTokens}, modes: report.modes})} / ${estimateDisplay(report.summary)}`;
-  $$('[data-calendar-date]', grid).forEach((button) => {
-    button.addEventListener("click", () => selectCalendarDate(button.dataset.calendarDate));
-    button.addEventListener("focus", () => selectCalendarDate(button.dataset.calendarDate));
-    button.addEventListener("keydown", calendarKeydown);
-  });
-}
-
-function calendarKeydown(event) {
-  const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
-  if (!(event.key in offsets) && event.key !== "Home" && event.key !== "End") return;
-  event.preventDefault();
-  const buttons = $$('[data-calendar-date]', $("#calendarGrid"));
-  let targetDate;
-  if (event.key === "Home") targetDate = buttons[0]?.dataset.calendarDate;
-  else if (event.key === "End") targetDate = buttons.at(-1)?.dataset.calendarDate;
-  else targetDate = dateKey(addDays(event.currentTarget.dataset.calendarDate, offsets[event.key]));
-  const target = buttons.find((button) => button.dataset.calendarDate === targetDate);
-  target?.focus();
-}
-
-function selectCalendarDate(date) {
-  if (!date || date === state.selectedDate) {
-    syncDailyNavigator();
-    return;
-  }
-  state.selectedDate = date;
-  syncDailyNavigator();
-  $$('[data-calendar-date]').forEach((button) => {
-    const selected = button.dataset.calendarDate === date;
-    button.classList.toggle("selected", selected);
-    button.setAttribute("aria-selected", String(selected));
-    button.tabIndex = selected ? 0 : -1;
-  });
-  const point = state.monthReport?.points?.find((item) => item.date === date);
-  renderDayDetail(point || { date, usage: emptyUsage(), estimate: {} }, null);
-  loadDailySelection(date);
-}
-
-async function loadDailySelection(date) {
-  const serial = ++state.requestSerial.day;
-  const point = state.monthReport?.points?.find((item) => item.date === date) || { date, usage: emptyUsage(), estimate: {} };
-  renderDayDetail(point, null, true);
-  try {
-    const report = await api(apiURL("/api/v1/cost-estimate", { since: date, until: dateKey(addDays(date, 1)), bucket: "day" }));
-    if (serial !== state.requestSerial.day || date !== state.selectedDate) return;
-    renderDayDetail(report.points?.find((item) => item.date === date) || point, report);
-  } catch (error) {
-    if (serial === state.requestSerial.day) toast(t("dynamic.selectedError", { error: error.message }), true);
-  }
-}
-
-function renderDayDetail(point, report, loadingModels = false) {
-  const date = dateFromKey(point.date);
-  const usage = point.usage || emptyUsage();
-  const total = usageTotal(usage);
-  const estimate = point.estimate || {};
-  const title = i18n.formatDate(date, { month: "long", day: "numeric", weekday: "long" });
-  $("#selectedDateTitle").textContent = title;
-  $("#selectedDateTitle").dataset.loadedDate = report ? point.date : "";
-  $("#selectedDayStatus").textContent = total ? t("dynamic.hasUsage") : t("dynamic.zeroUsage");
-  $("#dayTotal").textContent = formatToken(total);
-  $("#dayModes").innerHTML = modeDetail(point);
-  $("#dayTotal").title = `${fullToken(total)} Token`;
-  const regular = Math.max(0, Number(usage.input || 0) - Number(usage.cached_input || 0) - Number(usage.cache_write_input || 0));
-  const parts = [
-    ["regular", regular, "Regular Input"], ["cached", usage.cached_input, "Cached Input"],
-    ["write", usage.cache_write_input, "Cache Write"], ["output", usage.output, "Output"]
-  ];
-  $("#dayComposition").innerHTML = total ? parts.filter(([, value]) => Number(value || 0) > 0).map(([className, value, label]) => `<i class="${className}" style="width:${Number(value) / total * 100}%" title="${label} ${fullToken(value)}"></i>`).join("") : "";
-  $("#dayLedger").innerHTML = [
-    ["Input", usage.input], ["Cached", usage.cached_input], ["Cache Write", usage.cache_write_input],
-    ["Output", usage.output], ["Reasoning ⊂ Output", usage.reasoning_output]
-  ].map(([label, value]) => `<div><dt>${label}</dt><dd title="${fullToken(value)}">${formatToken(value)}</dd></div>`).join("");
-  $("#dayCost").textContent = estimateDisplay(estimate);
-  $("#dayCost").title = costModes(estimate);
-  $("#dayCoverage").textContent = `${estimateLabel(estimate)} · ${costModes(estimate)}`;
-  if (loadingModels) {
-    $("#dayModels").innerHTML = `<div class="empty-state">${escapeHTML(t("dynamic.modelsLoading"))}</div>`;
-    $("#dayModelCount").textContent = "";
-    return;
-  }
-  const models = report?.models || [];
-  $("#dayModelCount").textContent = models.length ? t("common.modelShort", { count: i18n.formatNumber(models.length) }) : "";
-  $("#dayModels").innerHTML = models.length ? models.map((item) => `<div class="mini-model-row"><span title="${escapeHTML(item.key)}">${escapeHTML(item.key)}</span><strong title="${fullToken(usageTotal(item.usage))}">${formatToken(usageTotal(item.usage))}<small class="mode-fast">${acceleratedText(item)}</small></strong></div>`).join("") : `<div class="empty-state">${escapeHTML(t("dynamic.noModelsDay"))}</div>`;
+  const columns = [
+    "dimension.model", "mode.totalTokens", "daily.modelInput", "daily.modelOutput",
+    "daily.modelCacheRead", "daily.modelCacheHit", "pulse.cost"
+  ].map((key) => escapeHTML(t(key)));
+  const rows = models.map(({ key, usage = {}, estimate = {} }) => {
+    const input = Number(usage.input || 0);
+    const cached = Number(usage.cached_input || 0);
+    const tokens = [usageTotal(usage), input, usage.output || 0, cached];
+    const hitRate = input > 0 ? formatPercent(cached / input) : "—";
+    const cost = estimate.priced_tokens > 0 ? estimateDisplay(estimate) : "—";
+    const cells = [...tokens.map(fullToken), hitRate, cost].map((value, index) =>
+      `<td data-label="${columns[index + 1]}">${escapeHTML(value)}</td>`).join("");
+    return `<tr><th scope="row">${escapeHTML(key)}</th>${cells}</tr>`;
+  }).join("");
+  container.innerHTML = `<table class="day-model-table">
+    <caption class="visually-hidden">${escapeHTML(t("overview.modelUsage"))}</caption>
+    <thead><tr>${columns.map((label) => `<th scope="col">${label}</th>`).join("")}</tr></thead>
+    <tbody>${rows}</tbody>
+  </table><p class="day-model-note">${escapeHTML(t("daily.cacheFormula"))}</p>`;
 }
 
 async function loadBreakdown({ preserve = false } = {}) {
@@ -1562,7 +1407,6 @@ function applySessionSearch() {
 }
 
 async function loadCurrentView(options = {}) {
-  if (state.view === "daily") return loadDaily(options);
   if (state.view === "details") return loadDetails(options);
   return loadOverview(options);
 }
@@ -1634,11 +1478,18 @@ function setExportLinks() {
 }
 
 async function openPricingDialog() {
+  const multiplierInput = $("#costMultiplier");
+  multiplierInput.disabled = true;
+  $("#savePricing").disabled = true;
   openDialog($("#pricingDialog"));
   $("#pricingOverrideList").innerHTML = `<div class="empty-state">${escapeHTML(t("pricing.loading"))}</div>`;
   try {
     state.pricing = await api("/api/v1/pricing");
     renderPricing(state.pricing);
+    $("#globalCostDiscount").hidden = state.pricing.cost_multiplier == null;
+    multiplierInput.value = state.pricing.cost_multiplier ?? "1";
+    multiplierInput.disabled = false;
+    $("#savePricing").disabled = false;
   } catch (error) {
     $("#pricingOverrideList").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
   }
@@ -1733,6 +1584,13 @@ function collectPricingOverrides() {
 }
 
 async function savePricing() {
+  const multiplierInput = $("#costMultiplier");
+  const multiplier = multiplierInput.value.trim();
+  if (!/^\d+(?:\.\d{1,3})?$/.test(multiplier) || Number(multiplier) > 1) {
+    toast(t("pricing.costMultiplierInvalid"), true);
+    multiplierInput.focus();
+    return;
+  }
   let overrides;
   try { overrides = collectPricingOverrides(); } catch (error) { toast(error.message, true); return; }
   const button = $("#savePricing");
@@ -1741,7 +1599,7 @@ async function savePricing() {
     state.pricing = await api("/api/v1/pricing/overrides", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ overrides })
+      body: JSON.stringify({ overrides, cost_multiplier: state.pricing.cost_multiplier == null ? undefined : multiplier })
     });
     invalidateDataCache();
     toast(t("pricing.saved"));
@@ -1797,6 +1655,15 @@ function setupEvents() {
   $("#treeNext").addEventListener("click",()=>{state.treeOffset+=20;loadSessions();});
   setupPressFeedback();
   setupDialogBehavior();
+  const toolsMenu = $("#toolsMenu");
+  document.addEventListener("click", (event) => {
+    if (toolsMenu.open && !toolsMenu.contains(event.target)) toolsMenu.open = false;
+  });
+  toolsMenu.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !toolsMenu.open) return;
+    toolsMenu.open = false;
+    $("summary", toolsMenu).focus();
+  });
   $$('.nav-tab').forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
   $(".primary-nav").addEventListener("keydown", (event) => tablistKeydown(event, $$('.nav-tab'), (button) => switchView(button.dataset.view)));
   $("#brandButton").addEventListener("click", () => switchView("overview"));
@@ -1860,19 +1727,11 @@ function setupEvents() {
     loadBreakdown();
   }));
   $(".dimension-tabs").addEventListener("keydown", (event) => tablistKeydown(event, $$('[data-dimension]'), (button) => button.click()));
-  $("#previousMonth").addEventListener("click", () => {
-    state.monthCursor = new Date(state.monthCursor.getFullYear(), state.monthCursor.getMonth() - 1, 1);
-    state.selectedDate = "";
-    loadDaily();
+  $("#returnToRange").addEventListener("click", () => {
+    state.pulseDate = "";
+    renderPulse(state.pulsePoints);
+    $("#pulseModelsTitle").focus();
   });
-  $("#nextMonth").addEventListener("click", () => {
-    state.monthCursor = new Date(state.monthCursor.getFullYear(), state.monthCursor.getMonth() + 1, 1);
-    state.selectedDate = "";
-    loadDaily();
-  });
-  $("#dailyDatePicker").addEventListener("change", (event) => navigateDailyDate(event.target.value));
-  enableNativeDatePicker($("#dailyDatePicker"));
-  $("#currentDay").addEventListener("click", () => navigateDailyDate(todayKey()));
   $("#filterButton").addEventListener("click", () => {
     syncFilterForm();
     openDialog($("#filterSheet"));
@@ -2020,7 +1879,8 @@ async function boot() {
   setupEvents();
   renderFilterChips();
   const requestedView = location.hash.slice(1);
-  if (["daily", "details"].includes(requestedView)) {
+  if (requestedView === "daily") history.replaceState(null, "", "#overview");
+  if (requestedView === "details") {
     const initial = state.view;
     state.view = requestedView;
     state.viewVisited[requestedView] = true;

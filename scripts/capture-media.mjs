@@ -52,6 +52,11 @@ async function recordDemo(browser, locale) {
   }
   async function click(selector, pause = 400) {
     const locator = typeof selector === "string" ? page.locator(selector) : selector;
+    const inClosedMenu = await locator.evaluate(node => {
+      const menu = node.closest("#toolsMenu");
+      return menu && !menu.open && node.tagName !== "SUMMARY";
+    });
+    if (inClosedMenu) await page.locator("#toolsMenu > summary").click();
     await move(locator);
     await page.evaluate(() => document.querySelector("#mediaCursor svg").animate([
       { transform: "scale(1)" }, { transform: "scale(.84)" }, { transform: "scale(1)" }
@@ -92,9 +97,10 @@ async function recordDemo(browser, locale) {
     await click("#trendHourlyTab", 600);
     await click(page.locator("#hourlyPoints .hour-point:not(.zero)").nth(8), 700);
     await chapter("hourly-drilldown");
-    await click("#tab-daily", 650);
-    await click('[data-calendar-date="2026-09-22"]', 750);
-    await expect(page.locator("#dayTotal")).not.toHaveText("0");
+    await click("#trendDailyTab", 650);
+    await scrollTo("#usageTrendPanel");
+    await click(page.locator('[data-pulse-date]:not(.zero)').last(), 750);
+    await expect(page.locator("#pulseModels tbody tr").first()).toBeVisible();
     await chapter("daily-calendar");
 
     await click("#tab-details", 450);
