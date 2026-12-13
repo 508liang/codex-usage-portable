@@ -4,12 +4,12 @@
 
 更新检查优先读取[最新稳定版的 update.json](https://github.com/508liang/codex-usage-portable/releases/latest/download/update.json)。维护者从模型的公开定价核对输入、缓存与输出单价，在 `internal/pricing/catalog.go` 更新价表，在 `internal/pricing/fast.go` 核对速度倍率并运行测试。对未知模型保留 token 用量，等含有该模型费率的版本发布后再估算费用。
 
-将代码推送到发布分支，再用新版本号构建和发布。以下命令以 `2.8.5` 为例，发布时请换成尚未使用的版本号。
+将代码推送到发布分支，再用新版本号构建和发布。以下命令以 `2.8.6` 为例，发布时请换成尚未使用的版本号。
 
 ```powershell
 go test ./...
-.\scripts\build-portable.ps1 -Version 2.8.5
-gh release create v2.8.5 dist/Codex-Usage-Portable-x64.exe dist/SHA256SUMS dist/update.json --repo 508liang/codex-usage-portable --target (git rev-parse HEAD) --notes-file docs/releases/v2.8.5.md --latest
+.\scripts\build-portable.ps1 -Version 2.8.6
+gh release create v2.8.6 dist/Codex-Usage-Portable-x64.exe dist/SHA256SUMS dist/update.json --repo 508liang/codex-usage-portable --target (git rev-parse HEAD) --notes-file docs/releases/v2.8.6.md --latest
 ```
 
 发布前在 `docs/releases/` 写好对应版本的说明。标签采用 `vMAJOR.MINOR.PATCH`，构建中的版本号须与标签相同。请同时上传同一次构建生成的便携 EXE、SHA256SUMS 和 update.json。清单将下载地址固定到对应标签，避免检查与下载之间发布新版导致文件混用。发布后从面板检查版本号。
@@ -18,7 +18,7 @@ gh release create v2.8.5 dist/Codex-Usage-Portable-x64.exe dist/SHA256SUMS dist/
 
 `GET /api/v1/updates` 返回当前版本、最新稳定版、自动检查设置、可安装状态和最近结果。服务启动后按持久化时间戳每 6 小时检查一次。`POST /api/v1/updates/check` 手动检查，`POST /api/v1/updates/preferences` 接收 `{"auto_check":false}` 关闭自动检查。
 
-自动和手动检查共用同一流程。先从 [GitHub Releases 的最新附件地址](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)读取不超过 64 KiB 的版本清单。若请求失败或 10 秒内未完成，则在总共 20 秒的时限内尝试 [GitHub REST API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。已读取但校验不通过的清单会直接报错。正常检查无需 GitHub 令牌。两个入口均不可用时保留上次成功检查的版本。
+自动和手动检查共用同一流程。先从 [GitHub Releases 的最新附件地址](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)读取不超过 64 KiB 的版本清单。检查请求会要求重新验证缓存，版本清单的网址每分钟变化一次，以减少旧跳转的影响。若请求失败或 10 秒内未完成，则在总共 20 秒的时限内尝试 [GitHub REST API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。已读取但校验不通过的清单会直接报错。正常检查无需 GitHub 令牌。两个入口均不可用时保留上次成功检查的版本。
 
 `POST /api/v1/updates/install` 必须包含 `{"version":"明确选择的版本","confirm":true}`，并且版本必须与已检查的更新一致。更新接受比当前版本新的稳定标签。所有修改操作沿用本机同源校验。Windows 便携版可原地更新，替换目标必须与当前运行的程序副本一致。
 

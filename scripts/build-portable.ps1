@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
-    [string]$Version = '2.8.5',
+    [string]$Version = '2.8.6',
     [string]$Go = 'go'
 )
 

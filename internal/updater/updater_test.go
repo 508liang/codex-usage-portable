@@ -20,6 +20,15 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func checkURL(t *testing.T, req *http.Request) string {
+	t.Helper()
+	raw, _, _ := strings.Cut(req.URL.String(), "?")
+	if raw == ManifestURL && (req.URL.Query().Get("check") == "" || req.Header.Get("Cache-Control") != "no-cache") {
+		t.Error("manifest request may reuse a stale latest-release redirect")
+	}
+	return raw
+}
+
 func fixture() (Release, string, string) {
 	body := "test binary contents"
 	h := sha256.Sum256([]byte(body))
@@ -45,7 +54,7 @@ func testManager(t *testing.T, corrupt bool, apply func(string, string, string) 
 	m.client = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		data := ""
 		switch {
-		case req.URL.String() == ManifestURL:
+		case checkURL(t, req) == ManifestURL:
 			raw, _ := json.Marshal(r)
 			data = string(raw)
 		case req.URL.String() == LatestURL:
@@ -123,8 +132,9 @@ func TestManifestUnavailableFallsBackToAPI(t *testing.T) {
 	m := New(t.TempDir(), "2.4.1", "windows", "amd64", nil)
 	var calls []string
 	m.client = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
-		calls = append(calls, req.URL.String())
-		switch req.URL.String() {
+		raw := checkURL(t, req)
+		calls = append(calls, raw)
+		switch raw {
 		case ManifestURL:
 			return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
 		case LatestURL:

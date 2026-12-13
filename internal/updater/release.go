@@ -90,6 +90,12 @@ func get(ctx context.Context, client *http.Client, raw string, limit int64, out 
 		return err
 	}
 	req.Header.Set("User-Agent", "codex-usage-updater")
+	if raw == ManifestURL {
+		// A cached /latest redirect can still point at the previous tag.
+		// Share a cache key within a minute, never across check intervals.
+		req.URL.RawQuery = "check=" + strconv.FormatInt(time.Now().Unix()/60, 10)
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 	if raw == LatestURL {
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}

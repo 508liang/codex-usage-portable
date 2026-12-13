@@ -34,7 +34,7 @@
 
 ```powershell
 go test ./...
-.\scripts\build-portable.ps1 -Version 2.8.5
+.\scripts\build-portable.ps1 -Version 2.8.6
 ```
 
 EXE、`SHA256SUMS` 和 `update.json` 生成在 `dist`。
