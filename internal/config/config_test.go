@@ -293,6 +293,8 @@ func TestLoadOverridesFromBeforeCatalogPricing(t *testing.T) {
 	const previous = `{"pricing_overrides":{
 		"gpt-6.1-sol":{"alias_of":"gpt-6-sol"},
         " GPT-6.2-SOL ":{"alias_of":"gpt-6.1-sol"},
+		"gpt-6.3-astra":{"alias_of":"gpt-6.2-astra"},
+		"gpt-6.3-astra-2026-12-10":{"alias_of":"gpt-6.2-astra"},
 		"gpt-6.2-astra-2026-11-17":{"alias_of":"gpt-6-astra"},
 		"my-model":{"alias_of":"gpt-6.1-sol"}
 	}}`

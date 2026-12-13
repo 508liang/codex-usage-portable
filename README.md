@@ -34,7 +34,7 @@
 
 ```powershell
 go test ./...
-.\scripts\build-portable.ps1 -Version 2.8.3
+.\scripts\build-portable.ps1 -Version 2.8.4
 ```
 
 EXE 和校验清单生成在 `dist`。

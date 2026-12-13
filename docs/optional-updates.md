@@ -2,9 +2,9 @@
 
 ## 定制版发布
 
-更新检查请求 [定制版的最新稳定 Release](https://api.github.com/repos/508liang/codex-usage-portable/releases/latest)。维护者从模型的公开定价核对输入、缓存与输出单价，在 `internal/pricing/catalog.go` 更新价表并运行测试。对未知模型保留 token 用量，等含有该模型费率的版本发布后再估算费用。
+更新检查请求 [定制版的最新稳定 Release](https://api.github.com/repos/508liang/codex-usage-portable/releases/latest)。维护者从模型的公开定价核对输入、缓存与输出单价，在 `internal/pricing/catalog.go` 更新价表，在 `internal/pricing/fast.go` 核对速度倍率并运行测试。对未知模型保留 token 用量，等含有该模型费率的版本发布后再估算费用。
 
-将代码推送到发布分支，再用新版本号构建和发布。下面用下一版本 `2.8.4` 举例。
+将代码推送到发布分支，再用新版本号构建和发布。以下命令以 `2.8.4` 为例，发布时请换成尚未使用的版本号。
 
 ```powershell
 go test ./...
