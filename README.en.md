@@ -13,7 +13,9 @@ A customized, local Codex usage dashboard for Windows x64. Double-click the sing
 
 The first run indexes Codex logs from the current machine. The dashboard listens on loopback. The download is unsigned, so Windows may display an unknown publisher prompt.
 
-The software update panel checks [this fork's Releases](https://github.com/508liang/codex-usage-portable/releases). New model IDs can appear in usage logs before the pricing catalog gains a verified rate. Pricing catalog changes are distributed in new releases.
+Starting with v2.8.5, Software Update reads `update.json` from [this fork's latest release](https://github.com/508liang/codex-usage-portable/releases/latest) first. Normal checks require no GitHub API quota or login. After confirmation the app downloads and verifies the selected EXE. If v2.8.3 or v2.8.4 encounters an API rate limit, retry after the limit resets or close the old portable process in Task Manager and replace it with the latest EXE once.
+
+New model IDs can appear in usage logs before the pricing catalog gains a verified rate. Pricing catalog changes are distributed in new releases.
 
 ## Attribution
 

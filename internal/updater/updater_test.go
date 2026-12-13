@@ -30,6 +30,7 @@ func fixture() (Release, string, string) {
 		return Asset{Name: name, Size: size, URL: RepositoryURL + "/releases/download/v2.5.0/" + name}
 	}
 	r := Release{Tag: "v2.5.0", Assets: []Asset{asset(name, int64(len(body))), asset("SHA256SUMS", int64(len(sums)))}}
+	r.Assets[0].Digest = "sha256:" + digest
 	return r, body, sums
 }
 func testManager(t *testing.T, corrupt bool, apply func(string, string, string) error) (*Manager, *atomic.Int32) {
@@ -44,9 +45,12 @@ func testManager(t *testing.T, corrupt bool, apply func(string, string, string) 
 	m.client = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		data := ""
 		switch {
-		case req.URL.String() == LatestURL:
+		case req.URL.String() == ManifestURL:
 			raw, _ := json.Marshal(r)
 			data = string(raw)
+		case req.URL.String() == LatestURL:
+			t.Error("unexpected GitHub API request")
+			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 		case strings.HasSuffix(req.URL.Path, "/SHA256SUMS"):
 			downloads.Add(1)
 			data = sums
@@ -109,6 +113,65 @@ func TestChecksNeverDownloadAndConsentSelectsVersion(t *testing.T) {
 	}
 	if downloads.Load() != 2 {
 		t.Fatal(downloads.Load())
+	}
+}
+
+func TestManifestUnavailableFallsBackToAPI(t *testing.T) {
+	r, _, _ := fixture()
+	r.Assets[0].Digest = "" // The REST API can omit digests on older releases.
+	data, _ := json.Marshal(r)
+	m := New(t.TempDir(), "2.4.1", "windows", "amd64", nil)
+	var calls []string
+	m.client = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls = append(calls, req.URL.String())
+		switch req.URL.String() {
+		case ManifestURL:
+			return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+		case LatestURL:
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+		}
+		return nil, fmt.Errorf("unexpected download: %s", req.URL)
+	})}
+	if err := m.Check(context.Background()); err != nil || !m.Status().Available || m.Status().Latest != "2.5.0" ||
+		len(calls) != 2 || calls[0] != ManifestURL || calls[1] != LatestURL {
+		t.Fatalf("calls=%v status=%+v err=%v", calls, m.Status(), err)
+	}
+}
+
+func TestManifestValidationAndChecksumAgreement(t *testing.T) {
+	for _, mutate := range []func(*Release){
+		func(r *Release) { r.Draft = true },
+		func(r *Release) { r.Prerelease = true },
+		func(r *Release) { r.Assets[0].Digest = "" },
+		func(r *Release) { r.Assets[0].Digest = "sha256:invalid" },
+		func(r *Release) { r.Assets[1].URL = RepositoryURL + "/releases/latest/download/SHA256SUMS" },
+	} {
+		r, _, _ := fixture()
+		mutate(&r)
+		raw, _ := json.Marshal(r)
+		if _, err := parseRelease(string(raw), r.Assets[0].Name, true); err == nil {
+			t.Fatalf("invalid manifest accepted: %s", raw)
+		}
+	}
+	m, downloads := testManager(t, false, nil)
+	r, _, _ := fixture()
+	r.Assets[0].Digest = "sha256:" + strings.Repeat("0", 64)
+	_, err := download(context.Background(), m.client, r, m.asset, filepath.Join(t.TempDir(), "bad.exe"))
+	if err == nil || downloads.Load() != 1 {
+		t.Fatalf("digest disagreement must stop before EXE download: %v", err)
+	}
+}
+
+func TestBothChannelsFailKeepLastSuccessfulRelease(t *testing.T) {
+	m, _ := testManager(t, false, nil)
+	if err := m.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	m.client.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+	})
+	if err := m.Check(context.Background()); err == nil || m.Status().Latest != "2.5.0" || !m.Status().Available || m.Status().Error == "" {
+		t.Fatalf("unexpected status on outage: %+v err=%v", m.Status(), err)
 	}
 }
 
@@ -229,7 +292,7 @@ func TestReleaseValidation(t *testing.T) {
 		client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
 		})}
-		if _, err := fetchRelease(context.Background(), client, LatestURL, name); err == nil {
+		if _, err := fetchRelease(context.Background(), client, name); err == nil {
 			t.Fatal("unstable release accepted")
 		}
 	}

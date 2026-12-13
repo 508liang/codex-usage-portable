@@ -34,13 +34,15 @@
 
 ```powershell
 go test ./...
-.\scripts\build-portable.ps1 -Version 2.8.4
+.\scripts\build-portable.ps1 -Version 2.8.5
 ```
 
-EXE 和校验清单生成在 `dist`。
+EXE、`SHA256SUMS` 和 `update.json` 生成在 `dist`。
 
 ## 更新和新模型
 
-面板底部的「软件更新」从 [本仓库的 Releases](https://github.com/508liang/codex-usage-portable/releases) 检查稳定版。确认更新后会下载、核验 SHA-256 并替换当前 EXE，便携版可直接更新。
+打开面板底部的「软件更新」，点击「检查更新」，发现新版后点「下载并更新」。从 v2.8.5 起，面板优先读取[本仓库最新稳定版](https://github.com/508liang/codex-usage-portable/releases/latest)附带的 `update.json`，正常检查无需 GitHub API 额度或登录。确认后才会下载对应版本的 EXE，核验 SHA-256 并替换当前程序。
+
+v2.8.3 和 v2.8.4 仍通过 GitHub API 检查更新。遇到 HTTP 403 限流时，可等额度恢复后重试。也可一次性[下载新版便携 EXE](https://github.com/508liang/codex-usage-portable/releases/latest/download/Codex-Usage-Portable-x64.exe)，在任务管理器中结束旧便携 EXE 进程，替换原文件后双击启动。仅关闭浏览器标签页会让旧服务继续运行。
 
 面板能从本机日志显示新模型的使用量。价格目录随程序发布，维护时要在 [计价目录](internal/pricing/catalog.go) 补上经核实的费率。更新步骤见[发布说明](docs/optional-updates.md#定制版发布)。

@@ -18,10 +18,12 @@ import (
 )
 
 const RepositoryURL = "https://github.com/508liang/codex-usage-portable"
+const ManifestURL = RepositoryURL + "/releases/latest/download/update.json"
 const LatestURL = "https://api.github.com/repos/508liang/codex-usage-portable/releases/latest"
 const maxBinarySize = 128 << 20
 
 var stableTag = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var manifestDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 func Newer(candidate, current string) bool {
 	a := stableTag.FindStringSubmatch(candidate)
@@ -88,7 +90,9 @@ func get(ctx context.Context, client *http.Client, raw string, limit int64, out 
 		return err
 	}
 	req.Header.Set("User-Agent", "codex-usage-updater")
-	req.Header.Set("Accept", "application/vnd.github+json")
+	if raw == LatestURL {
+		req.Header.Set("Accept", "application/vnd.github+json")
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
@@ -110,22 +114,41 @@ func get(ctx context.Context, client *http.Client, raw string, limit int64, out 
 	return nil
 }
 
-func fetchRelease(ctx context.Context, client *http.Client, endpoint, assetName string) (Release, error) {
+// The public release asset does not consume the GitHub REST API quota.
+// Reserve part of the check deadline for releases without a manifest.
+func fetchRelease(ctx context.Context, client *http.Client, assetName string) (Release, error) {
+	primary, cancel := context.WithTimeout(ctx, 10*time.Second)
 	var body strings.Builder
-	if err := get(ctx, client, endpoint, 1<<20, &body); err != nil {
-		return Release{}, err
+	err := get(primary, client, ManifestURL, 64<<10, &body)
+	cancel()
+	if err == nil {
+		return parseRelease(body.String(), assetName, true)
 	}
+	if ctx.Err() != nil {
+		return Release{}, ctx.Err()
+	}
+	body.Reset()
+	if apiErr := get(ctx, client, LatestURL, 1<<20, &body); apiErr != nil {
+		return Release{}, fmt.Errorf("release manifest: %v, GitHub API: %w", err, apiErr)
+	}
+	return parseRelease(body.String(), assetName, false)
+}
+
+func parseRelease(body, assetName string, manifest bool) (Release, error) {
 	var r Release
-	if err := json.Unmarshal([]byte(body.String()), &r); err != nil {
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
 		return r, err
 	}
 	if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "v") || !stableTag.MatchString(r.Tag) {
 		return r, fmt.Errorf("no stable release available")
 	}
 	if assetName != "" {
-		_, _, err := r.assets(assetName)
+		binary, _, err := r.assets(assetName)
 		if err != nil {
 			return r, err
+		}
+		if manifest && !manifestDigest.MatchString(binary.Digest) {
+			return r, fmt.Errorf("invalid release manifest digest")
 		}
 	}
 	return r, nil

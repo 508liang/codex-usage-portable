@@ -42,7 +42,6 @@ type Manager struct {
 	mu                       sync.Mutex
 	stateDir, version, asset string
 	client                   *http.Client
-	endpoint                 string
 	apply                    func(string, string, string) error
 	status                   Status
 	release                  Release
@@ -58,7 +57,7 @@ type saved struct {
 }
 
 func New(stateDir, version, goos, arch string, apply func(string, string, string) error) *Manager {
-	m := &Manager{stateDir: stateDir, version: version, asset: AssetName(goos, arch), client: HTTPClient(), endpoint: LatestURL, apply: apply}
+	m := &Manager{stateDir: stateDir, version: version, asset: AssetName(goos, arch), client: HTTPClient(), apply: apply}
 	s := saved{AutoCheck: true}
 	if data, err := os.ReadFile(m.file()); err == nil {
 		_ = json.Unmarshal(data, &s)
@@ -164,7 +163,7 @@ func (m *Manager) Check(ctx context.Context) error {
 	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	r, err := fetchRelease(ctx, m.client, m.endpoint, m.asset)
+	r, err := fetchRelease(ctx, m.client, m.asset)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.status.Checking = false

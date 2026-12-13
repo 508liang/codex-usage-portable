@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
-    [string]$Version = '2.8.4',
+    [string]$Version = '2.8.5',
     [string]$Go = 'go'
 )
 
@@ -29,7 +29,26 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Windows portable build failed' }
 
     $PortableHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $PortableOutput).Hash.ToLowerInvariant()
-    [IO.File]::WriteAllText((Join-Path $PortableDist 'SHA256SUMS'), "$PortableHash  $PortableName`n")
+    $PortableSums = Join-Path $PortableDist 'SHA256SUMS'
+    [IO.File]::WriteAllText($PortableSums, "$PortableHash  $PortableName`n")
+    $DownloadBase = "https://github.com/508liang/codex-usage-portable/releases/download/v$Version"
+    $Manifest = [ordered]@{
+        tag_name = "v$Version"
+        assets = @(
+            [ordered]@{
+                name = $PortableName
+                browser_download_url = "$DownloadBase/$PortableName"
+                size = (Get-Item -LiteralPath $PortableOutput).Length
+                digest = "sha256:$PortableHash"
+            }
+            [ordered]@{
+                name = 'SHA256SUMS'
+                browser_download_url = "$DownloadBase/SHA256SUMS"
+                size = (Get-Item -LiteralPath $PortableSums).Length
+            }
+        )
+    }
+    [IO.File]::WriteAllText((Join-Path $PortableDist 'update.json'), ($Manifest | ConvertTo-Json -Depth 4))
 } finally {
     Pop-Location
     $env:GOOS = $PortableOldOS
