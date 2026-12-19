@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/zJay26/codex-usage/internal/model"
 )
+
+var ErrResponseConflict = errors.New("conflicting response usage")
 
 // Response records persist identity independently of the ledger: an overlapping
 // record may confirm already-ingested legacy usage without inserting an event.
@@ -18,7 +21,7 @@ func (s *Store) RecordResponse(ctx context.Context, session, turn, response stri
 	err := s.writer().QueryRowContext(ctx, `SELECT turn_id,usage_json,cumulative_json FROM response_records WHERE session_id=? AND response_id=?`, session, response).Scan(&oldTurn, &oldUsage, &oldCumulative)
 	if err == nil {
 		if oldTurn != turn || oldUsage != string(u) || oldCumulative != string(c) {
-			return false, fmt.Errorf("response_id %q has conflicting usage", response)
+			return false, fmt.Errorf("%w: response_id %q", ErrResponseConflict, response)
 		}
 		return false, nil
 	}

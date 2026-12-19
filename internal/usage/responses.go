@@ -18,6 +18,10 @@ type responseUsageRecord struct {
 	TurnUsage  tokenVector `json:"turn_token_usage"`
 }
 
+func responseEventID(session, response string) string {
+	return fmt.Sprintf("jsonl-response:%x", sha256.Sum256([]byte(session+"\x00"+response)))
+}
+
 func (s *Scanner) processResponse(ctx context.Context, env envelope, path, home string, meta model.SessionInfo, cursor *store.FileCursor, result *fileScanResult) error {
 	var record responseUsageRecord
 	if err := json.Unmarshal(env.Payload, &record); err != nil {
@@ -51,7 +55,13 @@ func (s *Scanner) processResponse(ctx context.Context, env envelope, path, home 
 	inserted, err := s.Store.RecordResponse(ctx, record.ThreadID, record.TurnID, record.ResponseID, u, total)
 	if err != nil {
 		return err
-	} // Roll back the file transaction on identity conflicts.
+	}
+	if s.replay != nil {
+		id := responseEventID(record.ThreadID, record.ResponseID)
+		if err := s.replay.observe(model.UsageEvent{ID: id, TurnID: record.TurnID, Timestamp: at, Model: firstNonEmpty(cursor.Model, meta.Model)}); err != nil {
+			return err
+		}
+	}
 	if !inserted || total.Total <= before.Total {
 		result.Duplicates++
 		return nil
@@ -68,7 +78,7 @@ func (s *Scanner) processResponse(ctx context.Context, env envelope, path, home 
 		}
 	}
 	event := model.UsageEvent{
-		ID:        fmt.Sprintf("jsonl-response:%x", sha256.Sum256([]byte(record.ThreadID+"\x00"+record.ResponseID))),
+		ID:        responseEventID(record.ThreadID, record.ResponseID),
 		SessionID: record.ThreadID, TurnID: record.TurnID, Timestamp: at, ObservedAt: s.Now(),
 		Model: firstNonEmpty(cursor.Model, meta.Model), Source: firstNonEmpty(cursor.Source, meta.Source, meta.ThreadSource),
 		AgentType: firstNonEmpty(cursor.AgentType, meta.AgentType, "main"), ProjectPath: firstNonEmpty(cursor.ProjectPath, meta.ProjectPath),

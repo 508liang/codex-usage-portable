@@ -76,6 +76,9 @@ func scopedEventID(sessionID string, cursor *store.FileCursor, current model.Tok
 // mark. Check once per turn per file transaction, including when another writer
 // has advanced this turn since this physical cursor last committed.
 func (s *Scanner) inheritTurnProgress(ctx context.Context, cursor *store.FileCursor) error {
+	if s.replay != nil && s.replay.legacy {
+		return nil
+	}
 	if cursor.Accounting.Scope != "turn" || cursor.Accounting.LegacyHistory || cursor.TurnID == "" || cursor.SessionID == "" {
 		return nil
 	}

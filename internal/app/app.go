@@ -31,12 +31,12 @@ import (
 )
 
 var (
-	Version   = "2.8.6"
+	Version   = "2.8.7"
 	Commit    = "dev"
 	BuildDate = "unknown"
 )
 
-const activityProbeInterval = 30 * time.Second
+const activityProbeInterval = 15 * time.Second
 
 type CLI struct {
 	Stdout   io.Writer

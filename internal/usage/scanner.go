@@ -39,6 +39,7 @@ type Scanner struct {
 	mu                sync.Mutex
 	busy              atomic.Bool
 	turnBaselines     map[string]bool // private to one file transaction
+	replay            *fileReplay
 }
 
 type ScanResult struct {
@@ -92,11 +93,7 @@ func (s *Scanner) Scan(ctx context.Context, homes []string, rebuild bool) (ScanR
 	}
 	result, err := s.scanPass(ctx, homes)
 	var changed *RebuildRequiredError
-	if errors.As(err, &changed) {
-		result.Warnings++
-		_ = s.Store.AddWarning(ctx, changed.Kind, changed.Path, changed.Error())
-	}
-	if err == nil {
+	if err == nil || errors.As(err, &changed) {
 		for _, rawHome := range homes {
 			if home, e := canonicalPath(rawHome); e == nil {
 				s.scanDiagnosticModes(ctx, home)
@@ -109,6 +106,7 @@ func (s *Scanner) Scan(ctx context.Context, homes []string, rebuild bool) (ScanR
 
 func (s *Scanner) scanPass(ctx context.Context, homes []string) (ScanResult, error) {
 	result := ScanResult{Homes: len(homes)}
+	var pending error
 	seenSessionHome := map[string]string{}
 	for _, rawHome := range homes {
 		if err := ctx.Err(); err != nil {
@@ -172,8 +170,19 @@ func (s *Scanner) scanPass(ctx context.Context, homes []string) (ScanResult, err
 			result.Warnings += fileResult.Warnings
 			if err != nil {
 				var changed *RebuildRequiredError
+				if errors.Is(err, store.ErrResponseConflict) {
+					err = &RebuildRequiredError{Kind: "rollout_rewritten", Path: path, Detail: "同一请求的用量记录冲突，已保留原有统计，其他文件继续扫描"}
+				}
 				if errors.As(err, &changed) {
-					return result, err
+					// The per-file transaction has rolled back. Other sessions are independent.
+					result.Warnings++
+					if e := s.Store.AddWarning(ctx, changed.Kind, changed.Path, changed.Error()); e != nil {
+						return result, e
+					}
+					if pending == nil {
+						pending = err
+					}
+					continue
 				}
 				result.Warnings++
 				_ = s.Store.AddWarning(ctx, "rollout_scan", path, err.Error())
@@ -185,7 +194,7 @@ func (s *Scanner) scanPass(ctx context.Context, homes []string) (ScanResult, err
 			return result, err
 		}
 	}
-	return result, nil
+	return result, pending
 }
 
 func (s *Scanner) Busy() bool { return s.busy.Load() }
@@ -236,27 +245,18 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 			}
 			return result, nil
 		}
-		switch {
-		case (!compressed && cursor.Offset > info.Size()) || cursor.Size > info.Size():
-			return result, &RebuildRequiredError{Kind: "rollout_truncated", Path: path,
-				Detail: fmt.Sprintf("文件从 %d 缩短到 %d", cursor.Size, info.Size())}
-		case cursor.Size == info.Size() && cursor.ModifiedNanos != 0 && cursor.ModifiedNanos != info.ModTime().UnixNano():
-			return result, &RebuildRequiredError{Kind: "rollout_rewritten", Path: path,
-				Detail: "文件大小未变但修改时间变化"}
+		prefix, err := hashFilePrefix(path, minInt64(cursor.Size, 4096))
+		if err != nil {
+			return result, err
 		}
-		probeBytes := cursor.Size
-		if probeBytes > 4096 {
-			probeBytes = 4096
-		}
-		prefix, hashErr := hashFilePrefix(path, probeBytes)
-		if hashErr != nil {
-			return result, hashErr
-		}
-		if cursor.PrefixHash != "" && prefix != cursor.PrefixHash {
-			return result, &RebuildRequiredError{Kind: "rollout_rewritten", Path: path,
-				Detail: "文件已在原有扫描范围内重写"}
-		}
-		if pendingForkReplay {
+		truncated := (!compressed && cursor.Offset > info.Size()) || cursor.Size > info.Size()
+		touched := cursor.Size == info.Size() && cursor.ModifiedNanos != 0 && cursor.ModifiedNanos != info.ModTime().UnixNano()
+		if truncated || touched || (cursor.PrefixHash != "" && prefix != cursor.PrefixHash) {
+			if err := s.beginReplay(ctx, cursor, info, truncated); err != nil {
+				return result, err
+			}
+			exists = false
+		} else if pendingForkReplay {
 			inspection, inspectErr := s.inspectRollout(ctx, path, info.Size())
 			if inspectErr != nil {
 				return result, inspectErr
@@ -293,6 +293,12 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 		inspection, inspectErr := s.inspectRollout(ctx, path, info.Size())
 		if inspectErr != nil {
 			return result, inspectErr
+		}
+		if s.replay != nil && (inspection.OwnerID != s.replay.previous.SessionID ||
+			inspection.ForkedFromID != s.replay.previous.ForkedFromID ||
+			(inspection.ForkedFromID != "" && (inspection.ReplayOffset == 0 ||
+				inspection.Implicit != (s.replay.previous.ReplayOffset == implicitForkReplayOffset)))) {
+			return result, s.replay.conflict
 		}
 		if inspection.OwnerID != "" {
 			owner = inspection.Owner
@@ -364,6 +370,9 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 		committedOffset += consumed
 		result.Records++
 		if tooLarge {
+			if s.replay != nil {
+				return result, s.replay.conflict
+			}
 			result.Warnings++
 			if err := s.Store.AddWarning(ctx, "record_too_large", path,
 				fmt.Sprintf("相关 JSONL 记录超过 %d 字节，已跳过且未载入完整内容（offset=%d）", s.MaxRelevantRecord, recordStart)); err != nil {
@@ -379,6 +388,9 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 		}
 		beforeRecord := cursor
 		if parseErr := s.processRecord(ctx, record, recordStart, path, home, meta, &cursor, &result); parseErr != nil {
+			if s.replay != nil && isRecordError(parseErr) {
+				return result, s.replay.conflict
+			}
 			if !isRecordError(parseErr) {
 				return result, parseErr
 			}
@@ -395,6 +407,11 @@ func (s *Scanner) scanFileTransaction(ctx context.Context, home, path string, me
 		}
 	}
 
+	if s.replay != nil {
+		if err := s.replay.verify(path, info); err != nil {
+			return result, err
+		}
+	}
 	cursor.Path = path
 	cursor.CodexHome = home
 	cursor.Offset = committedOffset
@@ -756,6 +773,9 @@ func (s *Scanner) processRecord(
 			Confidence:  confidence,
 			CodexHome:   home,
 		}
+		if err := s.replay.observe(event); err != nil {
+			return err
+		}
 		inserted, err := s.Store.InsertEvent(ctx, event, path)
 		if err != nil {
 			return err
@@ -777,6 +797,9 @@ func (s *Scanner) processRecord(
 }
 
 func (s *Scanner) inheritSessionProgress(ctx context.Context, cursor *store.FileCursor) error {
+	if s.replay != nil && s.replay.legacy {
+		return nil
+	}
 	if cursor.SessionID == "" {
 		return nil
 	}
