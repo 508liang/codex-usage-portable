@@ -390,6 +390,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := migrateResponses(ctx, tx, databaseVersion); err != nil {
 		return err
 	}
+	if err := migrateLatencies(ctx, tx); err != nil {
+		return err
+	}
 	if databaseVersion > 0 && databaseVersion < 7 {
 		// Parser migrations can invalidate every derived event. Preserve the old
 		// ledger until the user explicitly approves a rebuild instead of deleting
@@ -970,6 +973,8 @@ func (s *Store) ResetHistorical(ctx context.Context) error {
 		`DELETE FROM meta WHERE key IN ('historical_rebuild_required','accounting_upgrade_note')`,
 		`DELETE FROM mode_file_backfills`,
 		`DELETE FROM relationship_backfills`,
+		`DELETE FROM response_latencies`,
+		`DELETE FROM latency_cursors`,
 		`DROP TABLE IF EXISTS otel_series`,
 		`DROP TABLE IF EXISTS otel_coverage`,
 	} {

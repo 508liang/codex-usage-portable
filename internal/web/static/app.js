@@ -667,7 +667,14 @@ async function loadOverview({ preserve = false } = {}) {
     api(apiURL("/api/v1/cost-estimate", { ...bounds, bucket: "day", ...(custom ? { fill_days: "0" } : {}) })).then((cost) => {
       if (serial !== state.requestSerial.overview) return;
       renderOverviewCost(cost);
-    }).catch((error) => { firstError ||= error; })
+    }).catch((error) => { firstError ||= error; }),
+    api(apiURL("/api/v1/latency", bounds)).then((latency) => {
+      if (serial !== state.requestSerial.overview) return;
+      renderLatencyPanel(latency);
+    }).catch(() => {
+      if (serial !== state.requestSerial.overview) return;
+      renderLatencyPanel(null);
+    })
   ]);
   if (serial !== state.requestSerial.overview) return;
   $("#view-overview").removeAttribute("aria-busy");
@@ -1008,6 +1015,83 @@ function switchTrendView(next) {
   $("#trendDailyHeading").hidden = next !== "daily";
   if (next === "hourly" && state.hourlyPoints.length) renderHourlyLine(state.hourlyPoints);
   if (next === "daily" && state.pulsePoints.length) renderPulse(state.pulsePoints);
+}
+
+function formatDurationMs(ms) {
+  const n = Number(ms || 0);
+  if (!n || n <= 0) return "—";
+  if (n < 1000) return `${Math.round(n)}ms`;
+  const s = n / 1000;
+  return s >= 100 ? `${Math.round(s)}s` : `${s.toFixed(1)}s`;
+}
+
+function formatTps(v) {
+  const n = Number(v || 0);
+  if (!n || n <= 0) return "—";
+  return n >= 100 ? `${Math.round(n)}` : n.toFixed(1);
+}
+
+function formatAgo(unixSec) {
+  const ts = Number(unixSec || 0);
+  if (!ts) return "";
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  if (diff < 60) return t("latency.agoSec", { n: diff });
+  if (diff < 3600) return t("latency.agoMin", { n: Math.floor(diff / 60) });
+  if (diff < 86400) return t("latency.agoHour", { n: Math.floor(diff / 3600) });
+  return t("latency.agoDay", { n: Math.floor(diff / 86400) });
+}
+
+function renderLatencyCard(labelKey, win, lastRequestAt) {
+  const w = win || {};
+  const req = Number(w.requests || 0);
+  const idle = req <= 0;
+  const badge = idle ? t("latency.idle") : t("latency.requests", { count: i18n.formatNumber(req) });
+  if (idle) {
+    const ago = formatAgo(lastRequestAt);
+    const note = ago ? t("latency.idleSince", { ago }) : t("latency.idleEmpty");
+    return `<article class="latency-card is-idle">
+      <div class="latency-card-head"><strong>${escapeHTML(t(labelKey))}</strong><span class="latency-badge">${escapeHTML(badge)}</span></div>
+      <div class="latency-idle-note">${escapeHTML(note)}</div>
+    </article>`;
+  }
+  const shortVal = w.short_requests > 0 ? formatDurationMs(w.short_median_ms) : "—";
+  const longVal = w.long_requests > 0 ? `${formatTps(w.long_tps)} tok/s` : "—";
+  const line1 = t("latency.medianP90", {
+    med: formatDurationMs(w.median_ms),
+    p90: formatDurationMs(w.p90_ms),
+    tps: formatTps(w.overall_tps)
+  });
+  const line2 = t("latency.cacheRate", {
+    hit: formatPercent(w.cache_hit_ratio || 0),
+    inRate: formatToken(Math.round(w.input_per_min || 0)),
+    outRate: formatToken(Math.round(w.output_per_min || 0))
+  });
+  return `<article class="latency-card">
+    <div class="latency-card-head"><strong>${escapeHTML(t(labelKey))}</strong><span class="latency-badge">${escapeHTML(badge)}</span></div>
+    <div class="latency-kpis">
+      <div class="latency-kpi"><small>${escapeHTML(t("latency.shortDelay"))}</small><b>${escapeHTML(shortVal)}</b></div>
+      <div class="latency-kpi is-tps"><small>${escapeHTML(t("latency.longTps"))}</small><b>${escapeHTML(longVal)}</b></div>
+    </div>
+    <div class="latency-stats"><div>${escapeHTML(line1)}</div><div>${escapeHTML(line2)}</div></div>
+  </article>`;
+}
+
+function renderLatencyPanel(report) {
+  const grid = $("#latencyGrid");
+  const updated = $("#latencyUpdated");
+  if (!grid || !updated) return;
+  if (!report) {
+    updated.textContent = "—";
+    grid.innerHTML = `<div class="empty-state">${escapeHTML(t("common.noData"))}</div>`;
+    return;
+  }
+  const lastAt = Number(report.last_request_at || 0);
+  updated.textContent = lastAt ? t("latency.lastAt", { time: localTime(new Date(lastAt * 1000).toISOString()) }) : "—";
+  grid.innerHTML = [
+    renderLatencyCard("latency.window10m", report.last_10m, lastAt),
+    renderLatencyCard("latency.window1h", report.last_1h, lastAt),
+    renderLatencyCard("latency.windowRange", report.range, lastAt)
+  ].join("");
 }
 
 function renderOverviewSummary(summary) {

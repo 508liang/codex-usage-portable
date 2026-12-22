@@ -193,6 +193,7 @@ func (s *Scanner) scanPass(ctx context.Context, homes []string) (ScanResult, err
 		if err := s.Store.UpdateScanState(ctx, home, discovery.StateDB, files, discovery.WarningKind, discovery.Warning); err != nil {
 			return result, err
 		}
+		s.scanLatencies(ctx, home, discovery.Paths, metadata)
 	}
 	return result, pending
 }

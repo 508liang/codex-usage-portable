@@ -64,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/updates", s.handleUpdates)
 	mux.HandleFunc("/api/v1/updates/", s.handleUpdates)
 	mux.HandleFunc("/api/v1/summary", s.handleSummary)
+	mux.HandleFunc("/api/v1/latency", s.handleLatency)
 	mux.HandleFunc("/api/v1/timeseries", s.handleTimeseries)
 	mux.HandleFunc("/api/v1/breakdown", s.handleBreakdown)
 	mux.HandleFunc("/api/v1/dimensions", s.handleDimensions)
@@ -183,6 +184,24 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, value)
+}
+
+func (s *Server) handleLatency(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	filter, err := parseFilterIn(r.URL.Query(), s.Store.Location())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	report, err := s.Store.LatencyReport(r.Context(), filter, time.Now())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
