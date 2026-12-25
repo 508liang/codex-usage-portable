@@ -18,6 +18,8 @@
     }
     $("#updateCurrent").textContent = `v${status.current_version}`;
     $("#updateLatest").textContent = status.latest_version ? `v${status.latest_version}` : "—";
+    $("#updateTargetExecutable").classList.toggle("hidden", !status.target_executable);
+    $("#updateTargetExecutable").textContent = status.target_executable ? t("update.targetExecutable", { path: status.target_executable }) : "";
     $("#autoCheckUpdates").checked = status.auto_check;
     $("#autoCheckUpdates").disabled = pending;
     $("#checkUpdates").disabled = pending || status.checking || busy();

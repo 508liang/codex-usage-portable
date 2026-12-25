@@ -72,6 +72,11 @@ func (m *Manager) SetDirectoryOpener(open func(string) error) {
 	m.openDirectory = open
 	m.status.CanOpenDownloadDir = open != nil
 }
+func (m *Manager) SetTargetExecutable(path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.status.TargetExecutable = strings.TrimSpace(path)
+}
 func (m *Manager) OpenDownloadDirectory() error {
 	m.mu.Lock()
 	path, open := m.status.DownloadDir, m.openDirectory

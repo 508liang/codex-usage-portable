@@ -33,6 +33,42 @@ func TestUpdateInstallationPathSurvivesLauncherEnvironment(t *testing.T) {
 	}
 }
 
+func TestDaemonExecutablePrefersCurrentPortableBinary(t *testing.T) {
+	dir := t.TempDir()
+	installed := filepath.Join(dir, "Programs", "codex-usage", "codex-usage.exe")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("installed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	portable := filepath.Join(dir, "Desktop", "Codex-Usage-Portable-x64.exe")
+	current := func() (string, error) { return portable, nil }
+
+	gotPortable, err := daemonExecutable(true, installed, current)
+	if err != nil || gotPortable != filepath.Clean(portable) {
+		t.Fatalf("portable mode returned %q err=%v, want %q", gotPortable, err, portable)
+	}
+	gotInstalled, err := daemonExecutable(false, installed, current)
+	if err != nil || gotInstalled != installed {
+		t.Fatalf("installed mode returned %q err=%v, want %q", gotInstalled, err, installed)
+	}
+	missing := filepath.Join(dir, "missing", "codex-usage.exe")
+	gotFallback, err := daemonExecutable(false, missing, current)
+	if err != nil || gotFallback != filepath.Clean(portable) {
+		t.Fatalf("fallback returned %q err=%v, want %q", gotFallback, err, portable)
+	}
+}
+
+func TestUpdaterStatusIncludesTargetExecutable(t *testing.T) {
+	m := updater.New(t.TempDir(), "2.8.10", "windows", "amd64", nil)
+	want := `C:\Users\example\Desktop\Codex-Usage-Portable-x64.exe`
+	m.SetTargetExecutable(" " + want + " ")
+	if got := m.Status().TargetExecutable; got != want {
+		t.Fatalf("target_executable=%q, want %q", got, want)
+	}
+}
+
 // Exercise real executable replacement and database reopening without touching
 // login startup entries or any real Codex Home. CI runs this on Windows/Linux.
 func TestUpdateRealServicePreservesStatistics(t *testing.T) {

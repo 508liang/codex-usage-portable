@@ -31,7 +31,7 @@ import (
 )
 
 var (
-	Version   = "2.8.9"
+	Version   = "2.8.10"
 	Commit    = "dev"
 	BuildDate = "unknown"
 )
@@ -344,6 +344,24 @@ func backgroundScan(ctx context.Context, state *runtimeState, fallbackInterval t
 	}
 }
 
+func daemonExecutable(portable bool, installedEXE string, currentExe func() (string, error)) (string, error) {
+	if portable {
+		exe, err := currentExe()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Clean(exe), nil
+	}
+	if _, statErr := os.Stat(installedEXE); statErr == nil {
+		return installedEXE, nil
+	}
+	exe, err := currentExe()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(exe), nil
+}
+
 func (c CLI) open(args []string) error {
 	flags := flag.NewFlagSet("open", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
@@ -360,12 +378,9 @@ func (c CLI) open(args []string) error {
 	}
 	rawURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
 	if !healthOK(rawURL) {
-		executable := paths.InstalledEXE
-		if _, statErr := os.Stat(executable); statErr != nil {
-			executable, err = os.Executable()
-			if err != nil {
-				return err
-			}
+		executable, err := daemonExecutable(c.Portable, paths.InstalledEXE, os.Executable)
+		if err != nil {
+			return err
 		}
 		if err := platform.StartDetached(executable, "daemon"); err != nil {
 			return fmt.Errorf(c.tr("open.start"), err)

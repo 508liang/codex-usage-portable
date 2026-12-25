@@ -17,6 +17,7 @@ type Status struct {
 	DownloadDir        string    `json:"download_dir"`
 	CustomDownloadDir  string    `json:"custom_download_dir"`
 	DefaultDownloadDir string    `json:"default_download_dir"`
+	TargetExecutable   string    `json:"target_executable,omitempty"`
 	LastDownload       string    `json:"last_download,omitempty"`
 	CanOpenDownloadDir bool      `json:"can_open_download_dir"`
 	Current            string    `json:"current_version"`

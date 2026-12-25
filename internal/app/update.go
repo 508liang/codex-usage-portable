@@ -55,6 +55,9 @@ func newUpdater(paths config.Paths, portable bool) *updater.Manager {
 		}
 	}
 	m := updater.New(paths.StateDir, Version, runtime.GOOS, runtime.GOARCH, apply)
+	if executable != "" {
+		m.SetTargetExecutable(filepath.Clean(executable))
+	}
 	if platform.HasGUI() {
 		m.SetDirectoryOpener(platform.OpenDirectory)
 	}
